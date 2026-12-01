@@ -3,7 +3,7 @@
 (Originally "Polyglot Notebook"; the first part below describes the web app.)
 
 A local notebook for learning to code. Cells can be Markdown,
-Python, TypeScript, SQL, Rust (added later, see the last part), or **Prompt** — an AI tutor that sees every cell above
+Python, TypeScript, SQL, Rust, Go (both added later, see the last parts), or **Prompt** — an AI tutor that sees every cell above
 it (source, outputs, errors, earlier Q&A) and answers in context.
 
 Agreed in a design interview on 2026-11-03.
@@ -24,6 +24,7 @@ Agreed in a design interview on 2026-11-03.
 | TypeScript | Deno's Jupyter kernel. Monaco gives full type-checking (squiggles, hover, autocomplete). Type errors are shown on the cell, don't block execution, and are included in AI context. |
 | SQL        | DuckDB inside the Python kernel; queries Python DataFrames by name, shared tables, and earlier SQL tables. `-- as: name` saves + shares the result. |
 | Rust       | evcxr's Jupyter kernel (optional). Compiled per cell; state persists. See "Rust cells" below. |
+| Go         | GoNB's Jupyter kernel (optional). Each cell is compiled and run as a program; declarations persist, values don't. See "Go cells" below. |
 | Prompt     | One question + one answer per cell. Streams markdown. Editable / regenerable. Hint ↔ Answer toggle (default Hint). |
 
 - Execution model: Jupyter-style (any order, persistent state), plus *Run all
@@ -328,4 +329,55 @@ Python, interrupt, restart). CLI: the example
 `--env` Rust cells. Web e2e: a `rust` section (kernel, `+ Rust`, Monaco
 tokens, `R`, status bar, saved metadata). VS Code: running Rust cells and the
 Rust command. All of them skip, saying why, without evcxr.
+
+---
+
+# Go cells (GoNB)
+
+Go cells sit beside Rust as the second compiled language: Go is a common next
+step after Python for services and tooling, and it compiles fast enough to run a
+cell in well under a second.
+
+## The contract
+
+| | |
+|---|---|
+| Cell | `metadata.polyglot.lang = "go"`. `Lang` and `KernelLang` gain `"go"`; `kernelOf("go")` is `"go"`. A plain GoNB notebook (kernelspec `gonb`) opens with Go cells. |
+| Kernel | [GoNB](https://github.com/janpfeifer/gonb) **0.11.5** (MIT; released 2026-07-27, the current release). Our own spec `polyglot-tutor-go` ("Go (Polyglot Tutor)", language `go`, `interrupt_mode: message` as GoNB's own) in the private `JUPYTER_PATH`, so no `gonb --install`. Its argv adds `--raw_error` (plain-text compile errors; GoNB's default is HTML, which the CLI and VS Code can't show as an error) and keeps GoNB's log to warnings and errors (`--logtostderr=false --stderrthreshold=WARNING --log_file=<devnull>`), since by default it logs every cell to the Jupyter server's stderr. |
+| Tools | GoNB runs `go` (build every cell), `goimports` (adds a cell's imports) and, if present, `gopls` (completions in Jupyter; we don't ask for them). Pinned: goimports from golang.org/x/tools **v0.40.0**, gopls **v0.20.0**. Go **1.24.4** or later: GoNB 0.11.5's `go.mod` says 1.24.4, and gopls 0.20.0 is the last gopls that builds with Go 1.24 (0.21 needs 1.25, which a 1.24 `go` would download as a toolchain from proxy.golang.org; that works, but we don't depend on it). |
+| Finding it | `gonb` runtime option: CLI `--gonb` / `$POLYGLOT_GONB` / `$GONB_BIN`, server `$GONB_BIN`, VS Code `polyglotTutor.gonbPath`, then the extension's managed copy; default `$GOBIN/gonb`, else `$GOPATH/bin` (first entry), else `~/go/bin/gonb`, then PATH. Go: `$GOROOT/bin`, PATH, then the installers' folders (`/usr/local/go/bin`, `C:\Program Files\Go\bin`, Homebrew's). `checkGonb()` runs `gonb -V`, `go env GOVERSION` (≥ 1.24.4) and looks for goimports next to GoNB or on PATH. The kernels' PATH gets GoNB's folder and Go's. Missing GoNB: `RuntimeUnavailableError("go")` with the three `go install` commands; GoNB without Go says to install Go from go.dev/dl, before GoNB is started (it would start, then fail on its first `go mod init`). |
+| State | **Declarations, not values.** GoNB keeps every declaration (imports, functions, types, constants, package-level `var`s with their initialisers) and compiles them, with the current cell, into a new program for each cell. A value assigned while a cell ran is gone in the next cell. This is GoNB's design (it is what makes a cell a real Go program); the docs, the welcome tour, the example and the tutor's prompt all say so. |
+
+## Decisions
+
+| Question | Decision and why |
+|---|---|
+| Kernel | GoNB rather than an interpreter-based kernel (gophernotes runs Go on the yaegi interpreter): GoNB runs the real compiler, so every Go feature and module works, and its errors are the compiler's. |
+| Working directory | Jupyter starts the Go kernel in `<stateDir>/nb/<id>-go`, a link to the **notebook's own folder** (like Rust), and the prelude starts with `%cd "<folder>"`, so `os.Getwd()` shows the real path, not the link. Each cell's program inherits GoNB's folder. GoNB runs `%` commands before the Go code, so even a prelude that fails to compile leaves the kernel in the folder. |
+| Prelude | GoNB special commands plus Go declarations, **std only** (`encoding/json`, `net/http`; imports aliased `_pn…` so they can't clash with a learner's names): `share`, `get` and a request helper, which GoNB remembers like any declaration and compiles into every cell. The first compile on a machine builds net/http into Go's build cache (about 15 s here); after that the kernel is ready in about 2 s. A learner's `%reset` forgets them too, so the kernel runs the prelude again after a `%reset`. |
+| Shared values | `share(name string, value any)` sends `encoding/json`'s encoding (exported fields, `json` tags); a slice of structs or maps becomes a table. `get[T any](name string) T` decodes into the type you name (`get[[]Sale]("sales")`, or `get[any]` for whatever it is): Go can't infer a return type, and a typed result is the Go way. Failures **panic**, so they fail the cell like a Python exception. |
+| Errors | `--raw_error` compile errors arrive as `ERROR` with `go build`'s output for the generated `main.go` plus one traceback entry per error that GoNB maps to "Cell[N]: Line L". The Go `Kernel` turns that into `ename: "compile error"` with `cell [N], line L: message` lines (no generated file names). A panic arrives as stderr text and `exit status 2`: the panic's message (read from the run's stderr) becomes the error (`ename: "panic"`), and the goroutine trace stays in the stderr above it. Other exits keep GoNB's message (`exit status 3`, `signal: interrupt`). |
+| Type checking | **None before running**, as for Rust: Go refuses to run ill-typed code, and the compile error (with the cell's line) is the check. `go vet` through GoNB would add a second compile per cell for warnings the tutor can explain from the code anyway; the CLI has no Go type-check step. |
+| Interrupt | `interrupt_mode: message`: GoNB kills the cell's program. Nothing else is lost, since values don't outlive a cell anyway. |
+| Restart | A fresh GoNB (new temporary module, no declarations); the prelude runs again. Restart & run all restarts every kernel. |
+| Modules and the network | GoNB's `%autoget` fetches a module a cell imports (`go get`, from proxy.golang.org). Offline, only the standard library and modules already in the module cache work. Nothing in the prelude needs the network. |
+| Platforms and CI | Linux and macOS are GoNB's supported platforms; native Windows support is new in GoNB 0.11 ("fresh from the oven", its README says) and is untested here. CI installs Go 1.24.7 and the pinned tools on the Ubuntu job (`go install`, about a minute, cached); macOS and Windows runs skip the Go tests (each says why). |
+| Set Up Runtimes | Go itself isn't installed (a large toolchain with its own installers); when Go ≥ 1.24.4 is found, Set Up Runtimes offers to build GoNB, goimports and gopls with it into the extension's folder (`GOBIN=<storage>/runtimes/go/bin`, about a minute). Without Go it says where to get it; it never counts against "ready". |
+| Editors | The cell language id is `go`: Monaco's Go tokenizer in the web app (tabs, as gofmt), VS Code's built-in Go grammar in the extension (no gopls completions: they would need GoNB's generated module). `G` in command mode makes a Go cell in both (free in the web app and in VS Code's notebook keys). ```` ```go ```` blocks in answers are highlighted and insertable. |
+| Status bars | The Go kernel appears only for notebooks with Go cells (or once it ran). Its tooltip explains declarations vs values and the start-up compile. |
+| `kernelOf()` | `sql → python`; every other language is its own kernel. |
+
+## Tests
+
+Core: the spec writer, `defaultGonb`, `findGoBin`, `checkGonb` (missing, not
+GoNB, no Go, old Go, no goimports, the real one), the ipynb round-trip of Go cells
+and GoNB notebooks, the prelude, `goError` (compile errors, panics, other exits),
+the tutor's view of a Go cell, and `go-kernel.test.ts`, which starts the real
+kernel through a `NotebookSession` (declarations vs values, the folder, compile
+error, panic, share/get with Python, `%reset`, interrupt, restart). CLI: the
+example `examples/python-and-go.ipynb` and a notebook of failing, timing-out and
+`--env` Go cells, plus a missing GoNB. Web e2e: a `go` section (kernel, `+ Go`,
+Monaco tokens and tabs, `G`, status bar, saved metadata). VS Code: running Go
+cells and the Go command; `installGonb` with a fake `go`. All of them skip,
+saying why, without GoNB and Go.
 

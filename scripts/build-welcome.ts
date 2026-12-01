@@ -122,7 +122,28 @@ union all
 select 'v0', count(*) from delta_at('monthly', 0)`,
   ),
 
-  md(`## 6. Asking the tutor well
+  md(`## 6. Rust and Go cells (optional)
+
+Two compiled languages can join in once their kernels are installed (see the README; in VS Code, **Set Up Runtimes** builds the Go kernel for you once Go is installed). Press \`R\` or \`G\` in command mode to make a Rust or Go cell.
+
+**Rust** cells run on evcxr: variables, functions and types carry over from cell to cell, as in Python. \`share(name, json)\` / \`get(name)\` pass JSON text. See \`examples/python-and-rust.ipynb\`.
+
+**Go** cells run on GoNB, which compiles and runs **each cell as a small Go program**:
+
+\`\`\`go
+func double(x int) int { return 2 * x }   // declarations (funcs, types, imports, vars) carry over
+
+%%
+// everything after %% runs in this cell's main()
+fmt.Println(double(21))
+share("answer", double(21))                 // get[int]("answer") in a later Go cell
+\`\`\`
+
+- **Declarations carry over, values don't**: a variable a cell changes is back to its initial value in the next cell. Pass results on with \`share()\` / \`get[T]()\`.
+- Imports are added for you; \`%help\`, \`%ls\` and \`%reset\` are GoNB commands, and \`!\` runs a shell command.
+- A compile error shows the cell's line numbers; a panic fails the cell. See \`examples/python-and-go.ipynb\`.`),
+
+  md(`## 7. Asking the tutor well
 
 - Prompt cells see **everything above them**. Ask about "cell 10" and the tutor knows what you mean.
 - 🤔 **Ask about this error** appears on failed cells and TypeScript type errors.

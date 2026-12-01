@@ -63,6 +63,35 @@ jobs:
           echo "POLYGLOT_EVCXR=$HOME/.cargo/bin/evcxr_jupyter" >> "$GITHUB_ENV"
           echo "EVCXR_BIN=$HOME/.cargo/bin/evcxr_jupyter" >> "$GITHUB_ENV"
 
+      # Go cells: Go and GoNB (with goimports and gopls), on Ubuntu only like Rust (GoNB's supported platforms are
+      # Linux and macOS; the Go tests skip elsewhere). The three binaries are cached per version.
+      - name: Go
+        if: runner.os == 'Linux'
+        uses: actions/setup-go@v5
+        with:
+          go-version: 1.24.7
+          cache: false
+      - name: Cache GoNB
+        if: runner.os == 'Linux'
+        id: gonb-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/bin/gonb
+            ~/go/bin/goimports
+            ~/go/bin/gopls
+          key: gonb-0.11.5-tools-0.40.0-gopls-0.20.0-go-1.24.7-${{ runner.os }}-${{ runner.arch }}
+      - name: GoNB (Go kernel)
+        if: runner.os == 'Linux'
+        run: |
+          if [ "${{ steps.gonb-cache.outputs.cache-hit }}" != "true" ]; then
+            go install github.com/janpfeifer/gonb@v0.11.5
+            go install golang.org/x/tools/cmd/goimports@v0.40.0
+            go install golang.org/x/tools/gopls@v0.20.0
+          fi
+          echo "POLYGLOT_GONB=$HOME/go/bin/gonb" >> "$GITHUB_ENV"
+          echo "GONB_BIN=$HOME/go/bin/gonb" >> "$GITHUB_ENV"
+
       - run: npm ci
       - run: npx playwright install --with-deps chromium
 
