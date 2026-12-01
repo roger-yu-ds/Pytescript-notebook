@@ -30,12 +30,12 @@ export function tutorSettings(): Settings {
 /** Explicit runtime paths from settings ("" = not set). */
 export function runtimeSettings() {
   const c = cfg();
-  return { python: c.get<string>("pythonPath", "").trim(), deno: c.get<string>("denoPath", "").trim(), evcxr: c.get<string>("evcxrPath", "").trim() };
+  return { python: c.get<string>("pythonPath", "").trim(), deno: c.get<string>("denoPath", "").trim(), evcxr: c.get<string>("evcxrPath", "").trim(), gonb: c.get<string>("gonbPath", "").trim() };
 }
 
 export const affectsTutor = (e: vscode.ConfigurationChangeEvent) => e.affectsConfiguration(SECTION);
 export const affectsRuntimes = (e: vscode.ConfigurationChangeEvent) =>
-  e.affectsConfiguration(`${SECTION}.pythonPath`) || e.affectsConfiguration(`${SECTION}.denoPath`) || e.affectsConfiguration(`${SECTION}.evcxrPath`);
+  e.affectsConfiguration(`${SECTION}.pythonPath`) || e.affectsConfiguration(`${SECTION}.denoPath`) || e.affectsConfiguration(`${SECTION}.evcxrPath`) || e.affectsConfiguration(`${SECTION}.gonbPath`);
 
 export async function setModel(model: string) {
   await cfg().update("model", model, vscode.ConfigurationTarget.Global);

@@ -61,11 +61,11 @@ test("the renderer, grammar and tsserver plugin entries exist", () => {
   assert.match(readFileSync(path.join(root, "scripts/package.mjs"), "utf8"), /node_modules\/polyglot-tutor-ts-plugin/);
 });
 
-test("the T / Y / R / P cell-language keys are bound in notebook command mode only", () => {
+test("the T / Y / R / G / P cell-language keys are bound in notebook command mode only", () => {
   const keys = pkg.contributes.keybindings as { command: string; key: string; when: string }[];
   assert.deepEqual(
     keys.map((k) => [k.key, k.command]),
-    [["t", "polyglotTutor.cellToTypeScript"], ["y", "polyglotTutor.cellToPython"], ["r", "polyglotTutor.cellToRust"], ["p", "polyglotTutor.cellToPrompt"]],
+    [["t", "polyglotTutor.cellToTypeScript"], ["y", "polyglotTutor.cellToPython"], ["r", "polyglotTutor.cellToRust"], ["g", "polyglotTutor.cellToGo"], ["p", "polyglotTutor.cellToPrompt"]],
   );
   for (const k of keys) {
     assert.match(k.when, /notebookEditorFocused/, "only while a notebook has focus");
@@ -85,4 +85,14 @@ test("the prompt-cell tint colours are declared for every kind of theme, and a s
   // A background must stay translucent so the selection and text stay readable.
   for (const kind of ["dark", "light"]) assert.equal(colors.get("polyglotTutor.promptCellBackground").defaults[kind].length, 9);
   assert.equal(pkg.contributes.configuration.properties["polyglotTutor.tintPromptCells"].default, true);
+});
+
+test("Go cells: a Change Cell to Go command in the palette, and a gonbPath setting", () => {
+  const commands = pkg.contributes.commands.map((c: { command: string }) => c.command);
+  assert.ok(commands.includes("polyglotTutor.cellToGo"));
+  assert.ok(pkg.contributes.menus.commandPalette.some((m: { command: string }) => m.command === "polyglotTutor.cellToGo"));
+  const setting = pkg.contributes.configuration.properties["polyglotTutor.gonbPath"];
+  assert.equal(setting.type, "string");
+  assert.match(setting.markdownDescription, /gonb@v0\.11\.5/);
+  assert.ok(pkg.keywords.includes("go"));
 });

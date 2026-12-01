@@ -36,7 +36,7 @@ export class SharedValuesView implements vscode.TreeDataProvider<SharedItem>, vs
     item.description = i.summary;
     item.iconPath = new vscode.ThemeIcon(i.persisted ? "database" : i.kind === "table" ? "table" : "json");
     item.tooltip = new vscode.MarkdownString(
-      `**${i.name}** — ${i.summary}\n\nShared from ${i.from}${i.persisted ? " · saved as a Delta table (survives restarts; `get(name, version=N)` / `delta_at(name, N)` for older versions)" : ""}\n\nPython: \`get("${i.name}")\` · TypeScript: \`await get("${i.name}")\` · Rust: \`get("${i.name}")?\` (JSON text)${i.kind === "table" ? ` · SQL: \`select * from ${i.name}\`` : ""}`,
+      `**${i.name}** — ${i.summary}\n\nShared from ${i.from}${i.persisted ? " · saved as a Delta table (survives restarts; `get(name, version=N)` / `delta_at(name, N)` for older versions)" : ""}\n\nPython: \`get("${i.name}")\` · TypeScript: \`await get("${i.name}")\` · Rust: \`get("${i.name}")\` (JSON text) · Go: \`get[T]("${i.name}")\`${i.kind === "table" ? ` · SQL: \`select * from ${i.name}\`` : ""}`,
     );
     item.contextValue = i.kind;
     return item;

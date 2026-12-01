@@ -1,7 +1,7 @@
 {
   "name": "polyglot-tutor",
   "displayName": "Polyglot Tutor",
-  "description": "Notebooks for learning to code: Python, TypeScript (Deno), SQL (DuckDB) and Rust (evcxr) cells, plus prompt cells where a Socratic AI tutor sees everything above them.",
+  "description": "Notebooks for learning to code: Python, TypeScript (Deno), SQL (DuckDB), Rust (evcxr) and Go (GoNB) cells, plus prompt cells where a Socratic AI tutor sees everything above them.",
   "version": "0.1.0",
   "publisher": "roger-yu-ds",
   "license": "MIT",
@@ -36,6 +36,7 @@
     "sql",
     "duckdb",
     "rust",
+    "go",
     "tutor",
     "claude",
     "learning",
@@ -135,6 +136,11 @@
         "category": "Polyglot Tutor"
       },
       {
+        "command": "polyglotTutor.cellToGo",
+        "title": "Change Cell to Go",
+        "category": "Polyglot Tutor"
+      },
+      {
         "command": "polyglotTutor.cellToPrompt",
         "title": "Change Cell to Tutor Prompt",
         "category": "Polyglot Tutor"
@@ -218,6 +224,10 @@
         },
         {
           "command": "polyglotTutor.cellToRust",
+          "when": "notebookType == polyglot-tutor"
+        },
+        {
+          "command": "polyglotTutor.cellToGo",
           "when": "notebookType == polyglot-tutor"
         },
         {
@@ -426,6 +436,13 @@
           "markdownDescription": "`evcxr_jupyter` executable for Rust cells. Leave empty to use `~/.cargo/bin/evcxr_jupyter` if present. Set Up Runtimes doesn't install it: install Rust from [rustup.rs](https://rustup.rs), then run `cargo install evcxr_jupyter --locked --version 0.22.0`.",
           "order": 22
         },
+        "polyglotTutor.gonbPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "GoNB executable for Go cells. Leave empty to use the one built by **Polyglot Tutor: Set Up Runtimes** (which needs Go 1.24.4 or later from [go.dev/dl](https://go.dev/dl)), or `~/go/bin/gonb` (`$GOBIN/gonb`) if present. GoNB needs `go` and `goimports`: `go install github.com/janpfeifer/gonb@v0.11.5`, `go install golang.org/x/tools/cmd/goimports@v0.40.0` and `go install golang.org/x/tools/gopls@v0.20.0`.",
+          "order": 23
+        },
         "polyglotTutor.tintPromptCells": {
           "type": "boolean",
           "default": true,
@@ -611,6 +628,11 @@
       {
         "command": "polyglotTutor.cellToRust",
         "key": "r",
+        "when": "notebookEditorFocused && !inputFocus && notebookType == polyglot-tutor"
+      },
+      {
+        "command": "polyglotTutor.cellToGo",
+        "key": "g",
         "when": "notebookEditorFocused && !inputFocus && notebookType == polyglot-tutor"
       },
       {

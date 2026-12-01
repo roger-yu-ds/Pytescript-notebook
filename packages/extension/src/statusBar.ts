@@ -53,7 +53,7 @@ export class StatusBar implements vscode.Disposable {
       item.command = { title: "Kernel actions", command: "polyglotTutor.kernelMenu", arguments: [lang] };
       return item;
     };
-    this.kernels = { python: kernel("python", 50), typescript: kernel("typescript", 49), rust: kernel("rust", 48) };
+    this.kernels = { python: kernel("python", 50), typescript: kernel("typescript", 49), rust: kernel("rust", 48), go: kernel("go", 47) };
     this.model.name = "Polyglot Tutor: model";
     this.model.command = "polyglotTutor.selectModel";
     this.ring.name = "Polyglot Tutor: context";

@@ -2,11 +2,11 @@
 
 **Notebooks for learning to code, with an AI tutor that has read your notebook.**
 
-Write Python, TypeScript, SQL or Rust in notebook cells, run them, and ask questions in **Tutor Prompt** cells. The tutor (Claude) sees every cell above the question, including code, outputs, errors, type errors and charts, and answers in the context of what you actually did. By default it teaches Socratically: you get a hint and a guiding question, and the full answer only when you ask for it.
+Write Python, TypeScript, SQL, Rust or Go in notebook cells, run them, and ask questions in **Tutor Prompt** cells. The tutor (Claude) sees every cell above the question, including code, outputs, errors, type errors and charts, and answers in the context of what you actually did. By default it teaches Socratically: you get a hint and a guiding question, and the full answer only when you ask for it.
 
 ## Features
 
-- **Four languages in one notebook.** Python (Jupyter), TypeScript (Deno), SQL (DuckDB) and Rust ([evcxr](https://github.com/evcxr/evcxr), optional) cells share data: `share("name", value)` and `get("name")` work in every language (in Rust as JSON text), and SQL can query Python DataFrames by name.
+- **Five languages in one notebook.** Python (Jupyter), TypeScript (Deno), SQL (DuckDB), Rust ([evcxr](https://github.com/evcxr/evcxr), optional) and Go ([GoNB](https://github.com/janpfeifer/gonb), optional) cells share data: `share("name", value)` and `get("name")` work in every language (in Rust as JSON text, in Go as `get[T]("name")`), and SQL can query Python DataFrames by name. Go cells are small programs: declarations carry over to later cells, values don't.
 - **Tutor Prompt cells.** Pick *Tutor Prompt* as the cell language and run the cell. Answers stream in as Markdown. Code blocks have **Copy** and **Insert as cell** buttons.
   - 💡 **Hint** (default) or ✅ **Answer** mode: click the item under the cell to switch.
   - 🙈 **Hide Cell from Tutor** and 📌 **Always Send Cell in Full**, from the cell toolbar.
@@ -23,7 +23,7 @@ Write Python, TypeScript, SQL or Rust in notebook cells, run them, and ask quest
 
 1. Open the walkthrough with **Help → Welcome → Get started with Polyglot Tutor**, or run the commands below from the Command Palette.
 2. **Polyglot Tutor: Set Anthropic API Key.** Get a key at [console.anthropic.com](https://console.anthropic.com/). It is stored in VS Code's secret storage. `ANTHROPIC_API_KEY` in the environment or a workspace `.env` also works.
-3. **Polyglot Tutor: Set Up Runtimes.** This installs Python 3.13 (with Jupyter, pandas, DuckDB and Delta Lake) and Deno into the extension's own folder, after asking you to confirm each download. To use your own installs instead, set `polyglotTutor.pythonPath` and `polyglotTutor.denoPath`. Rust cells are optional and not installed by this command: install Rust from [rustup.rs](https://rustup.rs), then `cargo install evcxr_jupyter --locked --version 0.22.0` (a few minutes of compiling). It is found in `~/.cargo/bin`, or set `polyglotTutor.evcxrPath`.
+3. **Polyglot Tutor: Set Up Runtimes.** This installs Python 3.13 (with Jupyter, pandas, DuckDB and Delta Lake) and Deno into the extension's own folder, after asking you to confirm each download. To use your own installs instead, set `polyglotTutor.pythonPath` and `polyglotTutor.denoPath`. Rust cells are optional and not installed by this command: install Rust from [rustup.rs](https://rustup.rs), then `cargo install evcxr_jupyter --locked --version 0.22.0` (a few minutes of compiling). It is found in `~/.cargo/bin`, or set `polyglotTutor.evcxrPath`. Go cells are optional too: Set Up Runtimes doesn't install Go itself (get Go 1.24.4 or later from [go.dev/dl](https://go.dev/dl)), but once Go is installed it offers to build GoNB, goimports and gopls into the extension's folder (`go install`, about a minute). A GoNB in `~/go/bin` is found on its own, or set `polyglotTutor.gonbPath`.
 4. **Polyglot Tutor: Open Welcome Tour**, then keep pressing **Shift+Enter**.
 
 Existing notebooks open with **Reopen Editor With… → Polyglot Tutor**. Notebooks made with Polyglot Tutor offer to reopen themselves, and can remember that choice for the workspace.
@@ -35,7 +35,7 @@ Existing notebooks open with **Reopen Editor With… → Polyglot Tutor**. Noteb
 | New Notebook / Open Welcome Tour | Start a notebook |
 | Insert Prompt Cell Below | Add a Tutor Prompt cell (also in the notebook toolbar) |
 | Set Anthropic API Key / Remove Anthropic API Key | Manage the key |
-| Set Up Runtimes (Python, Deno) | Check or install the runtimes |
+| Set Up Runtimes (Python, Deno, GoNB) | Check or install the runtimes |
 | Select Tutor Model | Also from the model name in the status bar |
 | Keep Prompt Cache Warm | Re-reads the cache to reset its timer; no answer is generated |
 | Kernel Actions… / Restart Kernels / Interrupt Kernels | Also from the kernel items in the status bar |
@@ -55,6 +55,7 @@ Running cells uses VS Code's usual notebook keys (Shift+Enter, Ctrl+Enter, Alt+E
 | `polyglotTutor.summaryModel` | Haiku 5.5 | Writes the summaries of old blocks |
 | `polyglotTutor.pythonPath` / `denoPath` | | Your own runtimes instead of the managed ones |
 | `polyglotTutor.evcxrPath` | | `evcxr_jupyter` for Rust cells (default: `~/.cargo/bin`) |
+| `polyglotTutor.gonbPath` | | GoNB for Go cells (default: the one Set Up Runtimes built, then `~/go/bin`) |
 | `polyglotTutor.tintPromptCells` | on | Tint Tutor Prompt cells (and mark them in the scrollbar) so they stand out |
 
 The tint is a theme colour, so you can pick your own in `settings.json`:

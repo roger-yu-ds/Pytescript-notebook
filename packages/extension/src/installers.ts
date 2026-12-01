@@ -5,7 +5,7 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { venvPython } from "@polyglot-tutor/core";
+import { GONB_INSTALL_COMMANDS, venvPython } from "@polyglot-tutor/core";
 import { downloadVerified, extractExecutables, readArchive } from "./archive.ts";
 
 export const UV_VERSION = "0.12.2";
@@ -115,4 +115,23 @@ export async function installPython(ctx: InstallContext): Promise<string> {
 /** Download Deno into the managed folder. Returns its path. */
 export function installDeno(ctx: InstallContext): Promise<string> {
   return fetchExecutable(denoAsset(), path.join(ctx.root, "deno"), `Deno ${DENO_VERSION}`, ctx);
+}
+
+/** Where Set Up Runtimes puts GoNB, goimports and gopls (go install's GOBIN). */
+export const managedGoBin = (root: string) => path.join(root, "go", "bin");
+
+/**
+ * Build GoNB, goimports and gopls with the user's own Go (`go install`, from
+ * proxy.golang.org) into the managed folder. Go itself isn't installed here:
+ * it is a large toolchain with its own installers. Returns GoNB's path.
+ */
+export async function installGonb(ctx: InstallContext, goBin: string): Promise<string> {
+  const gobin = managedGoBin(ctx.root);
+  const go = path.join(goBin, exe("go"));
+  for (const command of GONB_INSTALL_COMMANDS) {
+    const [, , target] = command.split(" ");
+    ctx.progress?.(`Building ${target.split("@")[0].split("/").pop()}…`);
+    await run(go, ["install", target], ctx, { GOBIN: gobin, PATH: [goBin, process.env.PATH].filter(Boolean).join(path.delimiter) });
+  }
+  return path.join(gobin, exe("gonb"));
 }

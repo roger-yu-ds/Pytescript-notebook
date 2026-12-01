@@ -282,6 +282,43 @@ test(
   noRust,
 );
 
+const noGo = process.env.POLYGLOT_TEST_GONB ? false : "GoNB isn't installed with Go (go install github.com/janpfeifer/gonb@v0.11.5 and golang.org/x/tools/cmd/goimports@v0.40.0, or set POLYGLOT_GONB)";
+
+test(
+  "runs Go on GoNB: declarations persist across cells, compile errors and panics fail the cell, share/get reach Python",
+  async () => {
+    const ed = await openWithTutor(
+      "go.ipynb",
+      ipynb([
+        { type: "code", lang: "go", source: "var squares = []int{1, 4, 9, 16}\n\nfunc total(v []int) int {\n\ts := 0\n\tfor _, x := range v {\n\t\ts += x\n\t}\n\treturn s\n}" },
+        { type: "code", lang: "go", source: '%%\nfmt.Println("total", total(squares))\nshare("squares", squares)' },
+        { type: "code", lang: "go", source: '%%\nvar wrong int = "x"\n_ = wrong' },
+        { type: "code", lang: "go", source: '%%\npanic("stop here")' },
+        { type: "code", lang: "python", source: "print(sum(get('squares')))" },
+      ]),
+    );
+    const nb = ed.notebook;
+    assert.equal(nb.cellAt(0).document.languageId, "go");
+    let cell = await runCell(nb, 0);
+    assert.equal(cell.executionSummary?.success, true, text(cell));
+    cell = await runCell(nb, 1);
+    assert.equal(cell.executionSummary?.success, true, text(cell));
+    assert.match(text(cell), /total 30/);
+    cell = await runCell(nb, 2);
+    assert.equal(cell.executionSummary?.success, false);
+    assert.match(text(cell), /line 2: cannot use "x"/);
+    cell = await runCell(nb, 3);
+    assert.equal(cell.executionSummary?.success, false, "a panic fails the cell");
+    assert.match(text(cell), /stop here/);
+    cell = await runCell(nb, 4);
+    assert.match(text(cell), /^30$/m);
+    assert.equal(api().states.get(nb.uri).kernels.go, "idle", "the Go kernel state reaches the status bar");
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+  },
+  300_000,
+  noGo,
+);
+
 test("the T / Y / P commands change the selected cells' language, turning a Markdown cell into code first, and the change is saved", async () => {
   const ed = await openWithTutor(
     "celltype.ipynb",
@@ -305,6 +342,8 @@ test("the T / Y / P commands change the selected cells' language, turning a Mark
   assert.equal(language(2), "python");
   await run("polyglotTutor.cellToRust", 3);
   assert.equal(language(3), "rust");
+  await run("polyglotTutor.cellToGo", 3);
+  assert.equal(language(3), "go");
   await run("polyglotTutor.cellToPrompt", 3);
   assert.equal(language(3), "tutor-prompt");
   assert.equal(nb.cellAt(3).kind, vscode.NotebookCellKind.Code, "a prompt cell is a code cell with the prompt language");
