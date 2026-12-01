@@ -47,6 +47,22 @@ jobs:
           echo "DENO_BIN=$deno_bin" >> "$GITHUB_ENV"
           echo "POLYGLOT_DENO=$deno_bin" >> "$GITHUB_ENV"
 
+      # Rust cells: evcxr_jupyter, on Ubuntu only (cargo install takes minutes; the Rust tests skip elsewhere).
+      # The runner's rustup toolchain compiles the cells; the evcxr binary is cached per version.
+      - name: Cache evcxr_jupyter
+        if: runner.os == 'Linux'
+        id: evcxr-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/evcxr_jupyter
+          key: evcxr-jupyter-0.22.0-${{ runner.os }}-${{ runner.arch }}
+      - name: evcxr_jupyter (Rust kernel)
+        if: runner.os == 'Linux'
+        run: |
+          if [ "${{ steps.evcxr-cache.outputs.cache-hit }}" != "true" ]; then cargo install evcxr_jupyter --locked --version 0.22.0; fi
+          echo "POLYGLOT_EVCXR=$HOME/.cargo/bin/evcxr_jupyter" >> "$GITHUB_ENV"
+          echo "EVCXR_BIN=$HOME/.cargo/bin/evcxr_jupyter" >> "$GITHUB_ENV"
+
       - run: npm ci
       - run: npx playwright install --with-deps chromium
 
