@@ -7,7 +7,7 @@ import { Outputs } from "./Outputs.tsx";
 /** The run/ask modifier as shown to the user (Monaco binds Cmd on macOS, Ctrl elsewhere). */
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 
-export type CellKind = "markdown" | "python" | "typescript" | "sql" | "prompt";
+export type CellKind = "markdown" | "python" | "typescript" | "sql" | "rust" | "prompt";
 
 export const kindOf = (c: Cell): CellKind => (c.type === "code" ? (c.lang ?? "python") : c.type);
 
@@ -74,6 +74,7 @@ export const CellView = memo(function CellView({ cell, index, selected, editing,
             <option value="python">Python</option>
             <option value="typescript">TypeScript</option>
             <option value="sql">SQL</option>
+            <option value="rust">Rust</option>
             <option value="prompt">✨ Prompt</option>
           </select>
           {kind === "prompt" && (

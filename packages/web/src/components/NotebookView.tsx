@@ -11,7 +11,9 @@ import {
   type KernelLang,
   type Lang,
   type SharedItem,
+  KERNEL_LANGS,
   kernelOf,
+  kernelsOff,
   type Notebook,
   type Output,
   type Settings,
@@ -70,7 +72,7 @@ export function NotebookView({ name, settings, onSettings }: Props) {
   const [editing, setEditing] = useState(false);
   const [running, setRunning] = useState<Set<string>>(new Set());
   const [asking, setAsking] = useState<Set<string>>(new Set());
-  const [kernels, setKernels] = useState<Record<KernelLang, KernelState>>({ python: "off", typescript: "off" });
+  const [kernels, setKernels] = useState<Record<KernelLang, KernelState>>(kernelsOff);
   const [shared, setShared] = useState<SharedItem[]>([]);
   const [cache, setCache] = useState<Record<string, CacheInfo>>(() => loadCache(name));
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
@@ -104,7 +106,7 @@ export function NotebookView({ name, settings, onSettings }: Props) {
         setCells(nb.cells);
         setSelectedId(nb.cells[0]?.id ?? null);
         setEditing(false);
-        setKernels({ python: "off", typescript: "off" });
+        setKernels(kernelsOff());
         fetch(`/api/shared/${encodeURIComponent(name)}`)
           .then((r) => r.json())
           .then((items) => alive && setShared(items))
@@ -420,6 +422,9 @@ export function NotebookView({ name, settings, onSettings }: Props) {
         case "p":
           if (cell) actions.setKind(cell.id, "prompt");
           break;
+        case "r":
+          if (cell) actions.setKind(cell.id, "rust");
+          break;
         case "i":
           if (double("i") && cell?.type === "code") send({ t: "interrupt", notebook: name, lang: kernelOf(cell.lang ?? "python") });
           break;
@@ -437,9 +442,8 @@ export function NotebookView({ name, settings, onSettings }: Props) {
   if (!cells) return <div className="empty">Loading…</div>;
 
   const restartAndRunAll = () => {
-    if (!confirm("Restart both kernels and run all cells?")) return;
-    send({ t: "restart", notebook: name, lang: "python" });
-    send({ t: "restart", notebook: name, lang: "typescript" });
+    if (!confirm("Restart the kernels and run all cells?")) return;
+    for (const lang of KERNEL_LANGS) send({ t: "restart", notebook: name, lang });
     actions.runAll(); // the server queues these behind the restarts
   };
   const selectedIndex = cells.findIndex((c) => c.id === selectedId);
@@ -509,9 +513,9 @@ export function NotebookView({ name, settings, onSettings }: Props) {
           />
         ))}
         <div className="add-row">
-          {(["typescript", "python", "sql", "markdown", "prompt"] as CellKind[]).map((k) => (
+          {(["typescript", "python", "sql", "rust", "markdown", "prompt"] as CellKind[]).map((k) => (
             <button key={k} onClick={() => actions.insertAt(cells.length, k)}>
-              + {{ typescript: "TypeScript", python: "Python", sql: "SQL", markdown: "Markdown", prompt: "✨ Prompt" }[k]}
+              + {{ typescript: "TypeScript", python: "Python", sql: "SQL", rust: "Rust", markdown: "Markdown", prompt: "✨ Prompt" }[k]}
             </button>
           ))}
         </div>

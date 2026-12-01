@@ -8,7 +8,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -21,6 +21,8 @@ const MOCK_LOG = path.join(TMP, "mock.log");
 const PORTS = { mock: 18798, api: 18799, ui: 15199 };
 const API = `http://127.0.0.1:${PORTS.api}`;
 const UI = `http://127.0.0.1:${PORTS.ui}`;
+/** The Rust kernel, when installed (the server's EVCXR_BIN; it defaults to ~/.cargo/bin/evcxr_jupyter). */
+const EVCXR = [process.env.EVCXR_BIN, process.env.POLYGLOT_EVCXR, path.join(homedir(), ".cargo", "bin", process.platform === "win32" ? "evcxr_jupyter.exe" : "evcxr_jupyter")].find((p) => p && existsSync(p));
 
 const results = [];
 function check(name, ok, detail = "") {
@@ -677,6 +679,94 @@ async function importTypes() {
   }
 }
 
+// Rust cells on evcxr: state across cells, compile errors and panics as errors, share/get with Python, and in
+// the UI the "+ Rust" button, Rust highlighting in Monaco, the R key and the Rust kernel in the status bar.
+async function rustCells() {
+  if (!EVCXR) {
+    console.log("- rust: skipped (evcxr_jupyter isn't installed: cargo install evcxr_jupyter --locked --version 0.22.0, or set EVCXR_BIN)");
+    return;
+  }
+  const ws = new WebSocket(`ws://127.0.0.1:${PORTS.api}/ws`);
+  await new Promise((r, j) => (ws.on("open", r), ws.on("error", j)));
+  const pending = new Map();
+  ws.on("message", (d) => {
+    const m = JSON.parse(d.toString());
+    const p = pending.get(m.cellId);
+    if (!p) return;
+    if (m.t === "output") p.outputs.push(m.output);
+    if (m.t === "runDone") {
+      pending.delete(m.cellId);
+      p.resolve({ ok: m.ok, outputs: p.outputs, text: p.outputs.map((o) => o.text ?? `${o.ename ?? ""}: ${o.evalue ?? ""}` + (o.data?.["text/plain"] ?? "")).join("") });
+    }
+  });
+  let n = 0;
+  const run = (lang, code) =>
+    new Promise((resolve, reject) => {
+      const cellId = `rs${++n}`;
+      pending.set(cellId, { outputs: [], resolve });
+      ws.send(JSON.stringify({ t: "run", notebook: "rust-smoke.ipynb", cellId, lang, code }));
+      setTimeout(() => reject(new Error(`timeout running ${lang}: ${code}`)), 180000);
+    });
+  let r = await run("rust", "let xs: Vec<i64> = (1..=10).collect();\nfn total(v: &[i64]) -> i64 { v.iter().sum() }");
+  check("rust: a cell compiles and runs", r.ok, r.text);
+  r = await run("rust", 'println!("total {}", total(&xs));');
+  check("rust: variables and functions persist across cells", r.ok && r.text.includes("total 55"), r.text);
+  r = await run("rust", 'let n: u8 = "x";');
+  check("rust: a compile error is the cell's error", !r.ok && r.outputs.some((o) => o.kind === "error" && o.evalue === "mismatched types"), r.text);
+  r = await run("rust", 'panic!("no way");');
+  check("rust: a panic fails the cell", !r.ok && r.outputs.some((o) => o.kind === "error" && o.ename === "panic" && o.evalue === "no way"), r.text);
+  r = await run("rust", 'share("xs", format!("{:?}", xs));');
+  r = await run("python", "print(sum(get('xs')))");
+  check("rust: share() reaches Python", r.ok && r.text.includes("55"), r.text);
+  r = await run("python", "share('who', [{'name': 'Ada'}, {'name': 'Lin'}])");
+  r = await run("rust", 'println!("{}", get("who"));');
+  check("rust: get() returns a Python table as JSON rows", r.ok && r.text.includes('[{"name":"Ada"},{"name":"Lin"}]'), r.text);
+  ws.close();
+
+  await fetch(`${API}/api/notebooks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "rusty" }) });
+  const browser = await launch();
+  const page = await browser.newPage({ viewport: { width: 1300, height: 950 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  try {
+    await page.goto(UI);
+    await page.getByRole("button", { name: "rusty", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector("h1")?.textContent === "rusty");
+    await page.waitForFunction(() => globalThis.monaco && monaco.editor.getModels().length >= 1);
+    const cell = (k) => page.locator(".cell").nth(k);
+    const kernelItem = page.locator(".statusbar .kernel.k-rust");
+    check("ui: no Rust kernel in the status bar without Rust cells", (await kernelItem.count()) === 0);
+    await page.locator(".add-row button", { hasText: "Rust" }).click();
+    await page.waitForTimeout(300);
+    const k = (await page.locator(".cell").count()) - 1;
+    const id = await page.evaluate((k) => document.querySelectorAll(".cell")[k].dataset.cellId, k);
+    const lang = await page.evaluate((id) => monaco.editor.getModels().find((m) => m.uri.path === `/cells/${id}.rs`)?.getLanguageId(), id);
+    check("ui: '+ Rust' adds a Rust cell, a Monaco model with language rust", lang === "rust" && (await cell(k).locator("select").inputValue()) === "rust", String(lang));
+    const kinds = await page.evaluate(() => monaco.editor.tokenize("fn main() { let x = 1; }", "rust")[0].map((t) => t.type));
+    check("ui: Monaco highlights Rust (keywords are tokens of their own)", kinds.some((t) => t.startsWith("keyword")), kinds.join(","));
+    await page.evaluate(([id, text]) => monaco.editor.getModels().find((m) => m.uri.path === `/cells/${id}.rs`).setValue(text), [id, 'let greeting = "hello from rust";\nprintln!("{greeting}");']);
+    await cell(k).locator(".monaco-editor .view-lines").click();
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await cell(k).locator(".outputs").filter({ hasText: "hello from rust" }).waitFor({ timeout: 180000 });
+    check("ui: a Rust cell runs from the UI", true);
+    check("ui: the Rust kernel shows in the status bar", (await kernelItem.count()) === 1 && /Rust/.test(await kernelItem.innerText()) && /evcxr/.test((await kernelItem.getAttribute("title")) ?? ""));
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("b");
+    await page.waitForTimeout(200);
+    await page.keyboard.press("y");
+    await page.waitForTimeout(200);
+    await page.keyboard.press("r");
+    await page.waitForTimeout(300);
+    check("keys: R → rust", (await cell(k + 1).locator("select").inputValue()) === "rust", await cell(k + 1).locator("select").inputValue());
+    await page.waitForTimeout(1200);
+    const saved = JSON.parse(readFileSync(path.join(NB_DIR, "rusty.ipynb"), "utf8"));
+    check("persist: Rust cells are saved with metadata.polyglot.lang = rust", saved.cells.filter((c) => c.metadata?.polyglot?.lang === "rust").length === 2, JSON.stringify(saved.cells.map((c) => c.metadata)));
+    check("rust: no page errors", errors.length === 0, errors.join("\n"));
+  } finally {
+    await browser.close();
+  }
+}
+
 /** ONLY=kernel,ui,… runs a subset of the sections (for iterating on one). */
 const only = process.env.ONLY ? new Set(process.env.ONLY.split(",")) : null;
 const section = (name, fn) => (only && !only.has(name) ? Promise.resolve() : fn().catch((e) => check(name, false, e.stack ?? e)));
@@ -694,6 +784,7 @@ try {
       ANTHROPIC_API_KEY: "test-key",
       SETTINGS_FILE: path.join(TMP, "settings.json"),
       SUMMARY_CACHE: path.join(TMP, "summaries.json"),
+      ...(EVCXR ? { EVCXR_BIN: EVCXR } : {}),
     },
   });
   start(process.execPath, [path.join(ROOT, "node_modules", "vite", "bin", "vite.js"), "--port", String(PORTS.ui), "--strictPort"], { cwd: path.join(ROOT, "packages", "web"), env: { ...process.env, PORT: String(PORTS.api) } });
@@ -709,6 +800,7 @@ try {
   await section("compression", compression);
   await section("settings", settingsUi);
   await section("types", importTypes);
+  await section("rust", rustCells);
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} passed${failed ? "" : " ✅"}`);
   exitCode = failed ? 1 : 0;
