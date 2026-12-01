@@ -21,7 +21,9 @@ import {
   createNotebook,
   defaultDeno,
   defaultEvcxr,
+  defaultGonb,
   EVCXR_INSTALL_HELP,
+  GONB_INSTALL_HELP,
   denoTypes,
   kernelOf,
   listNotebooks,
@@ -50,9 +52,12 @@ const CONFIG_DIR = path.join(os.homedir(), ".config", "polyglot-notebook");
 const SETTINGS_FILE = process.env.SETTINGS_FILE ?? path.join(CONFIG_DIR, "settings.json");
 const DENO = process.env.DENO_BIN ?? defaultDeno();
 const EVCXR = process.env.EVCXR_BIN ?? defaultEvcxr();
+const GONB = process.env.GONB_BIN ?? defaultGonb();
 const PYTHON = process.env.PYTHON_BIN ?? venvPython(path.join(ROOT, ".venv"));
 
-const runtime = new Runtime({ python: PYTHON, deno: DENO, evcxr: existsSync(EVCXR) || !path.isAbsolute(EVCXR) ? EVCXR : undefined, stateDir: path.join(os.tmpdir(), `polyglot-tutor-web-${process.pid}`) });
+/** A runtime that is a bare command name is looked up on PATH when it starts; a path must exist. */
+const present = (p: string) => (existsSync(p) || !path.isAbsolute(p) ? p : undefined);
+const runtime = new Runtime({ python: PYTHON, deno: DENO, evcxr: present(EVCXR), gonb: present(GONB), stateDir: path.join(os.tmpdir(), `polyglot-tutor-web-${process.pid}`) });
 const tutor = new Tutor({
   summaryCacheFile: process.env.SUMMARY_CACHE ?? path.join(os.homedir(), ".cache", "polyglot-notebook", "summaries.json"),
   missingKeyHelp: "No Anthropic API key found. Put ANTHROPIC_API_KEY=... in the project's .env file and restart the server.",
@@ -188,7 +193,9 @@ const runtimeHelp = (e: RuntimeUnavailableError) =>
     ? `Python isn't set up: ${PYTHON} not found. See "One-time setup" in the README.`
     : e.lang === "typescript"
       ? `Deno isn't set up: ${DENO} not found. See "One-time setup" in the README.`
-      : `Rust isn't set up: ${EVCXR} not found. ${EVCXR_INSTALL_HELP} Or point EVCXR_BIN in .env at it.`;
+      : e.lang === "rust"
+        ? `Rust isn't set up: ${EVCXR} not found. ${EVCXR_INSTALL_HELP} Or point EVCXR_BIN in .env at it.`
+        : `Go isn't set up: ${GONB} not found. ${GONB_INSTALL_HELP} Or point GONB_BIN in .env at it.`;
 
 // ---------- WebSocket ----------
 

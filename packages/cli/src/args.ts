@@ -17,6 +17,7 @@ export interface RunOptions {
   python?: string;
   deno?: string;
   evcxr?: string;
+  gonb?: string;
   /** Per-cell timeout in seconds. */
   timeout: number;
   keepGoing: boolean;
@@ -39,7 +40,7 @@ export class UsageError extends Error {
 export const USAGE = `usage: polyglot-tutor run <notebook.ipynb>... [options]
 
 Runs notebooks headless: type-checks the TypeScript cells, then runs the code
-cells in order on real kernels (Python, Deno, SQL on DuckDB, Rust on evcxr). Prompt cells are
+cells in order on real kernels (Python, Deno, SQL on DuckDB, Rust on evcxr, Go on GoNB). Prompt cells are
 skipped. Exits 0 when every cell passed, 1 when any failed, 2 on bad arguments.
 
 options:
@@ -48,6 +49,7 @@ options:
   --python <path>             Python with jupyter_server + ipykernel (default: $POLYGLOT_PYTHON, $PYTHON_BIN, ./.venv)
   --deno <path>               Deno executable (default: $POLYGLOT_DENO, $DENO_BIN, ~/.deno/bin/deno, deno on PATH)
   --evcxr <path>              evcxr_jupyter for Rust cells (default: $POLYGLOT_EVCXR, $EVCXR_BIN, ~/.cargo/bin/evcxr_jupyter, evcxr_jupyter on PATH)
+  --gonb <path>               GoNB for Go cells (default: $POLYGLOT_GONB, $GONB_BIN, $GOBIN or ~/go/bin, gonb on PATH)
   --timeout <seconds>         per-cell time limit (default: 600)
   --keep-going                carry on after a failing cell or type error
   --json                      print a JSON report instead of plain text
@@ -94,6 +96,7 @@ export function parseCli(argv: string[], cwd = process.cwd()): RunOptions | Help
     python: values.python,
     deno: values.deno,
     evcxr: values.evcxr,
+    gonb: values.gonb,
     timeout,
     keepGoing: values["keep-going"] ?? false,
     json: values.json ?? false,
@@ -107,6 +110,7 @@ const OPTIONS = {
   python: { type: "string" },
   deno: { type: "string" },
   evcxr: { type: "string" },
+  gonb: { type: "string" },
   timeout: { type: "string" },
   "keep-going": { type: "boolean" },
   json: { type: "boolean" },

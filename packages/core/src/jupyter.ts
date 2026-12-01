@@ -167,6 +167,8 @@ interface PendingRun {
   gotIdle: boolean;
   /** Deno kernel: the quiet spell after reply + idle before the run is finished (see finish). */
   settle?: ReturnType<typeof setTimeout>;
+  /** Go kernel: the run's stderr so far (see goError). */
+  stderr?: string;
 }
 
 /** The note shown on the first cell run after a kernel's prelude failed. */
@@ -179,7 +181,7 @@ export function setupWarning(lang: string, error: string): string {
   return `⚠ Polyglot Tutor couldn't finish setting up the ${lang} kernel: ${error}\nCells still run, but ${features} won't work. ${fix}\n\n`;
 }
 
-/** How long a Deno or Rust cell's run waits for late output after its idle status. */
+/** How long a Deno, Rust or Go cell's run waits for late output after its idle status. */
 const SETTLE_MS = 100;
 
 /** The text of a Rust string literal as `{:?}` prints it ("a\nb" → a, newline, b). */
@@ -204,6 +206,32 @@ export function splitRustPanics(text: string): { text: string; panics: string[] 
   });
   return { text: kept.join(""), panics };
 }
+
+/**
+ * A GoNB error as the cell's error output. GoNB (with --raw_error) reports a
+ * compile error as "ERROR" with `go build`'s output for its generated main.go,
+ * plus one traceback entry per error that maps it back to the cell
+ * ("Cell[5]: Line 2", the generated code around it, the message): we keep the
+ * cell, line and message. A panic arrives as stderr text and an "exit status 2"
+ * error: the panic's message becomes the error (the stderr, with the
+ * goroutine trace, stays above it).
+ */
+export function goError(ename: string, evalue: string, traceback: string[], stderr = ""): Extract<Output, { kind: "error" }> {
+  const panic = /exit status 2/.test(evalue) ? /(?:^|\n)panic: ([\s\S]*?)\n\ngoroutine /.exec(stderr)?.[1] : undefined;
+  if (panic !== undefined) return { kind: "error", ename: "panic", evalue: panic, traceback: [`panic: ${panic}`] };
+  if (/^# gonb_/.test(evalue)) {
+    const lines = traceback.flatMap((t) => {
+      const m = /^Cell\[(\d+)\]: Line (\d+)\n[\s\S]*\n\n([^\n]+)$/.exec(t.trim());
+      return m ? [`cell [${m[1]}], line ${m[2]}: ${m[3]}`] : [];
+    });
+    const message = lines.length ? lines : evalue.split("\n").filter((l) => l && !l.startsWith("# gonb_"));
+    return { kind: "error", ename: "compile error", evalue: message.join("\n"), traceback: message };
+  }
+  return { kind: "error", ename: ename === "ERROR" ? "Error" : ename, evalue, traceback: traceback.length ? traceback : [evalue] };
+}
+
+/** A GoNB `%reset` (all definitions; `%reset go.mod` keeps them). */
+const GO_RESET = /^\s*(?:\/\/gonb:)?%reset\s*$/m;
 
 export class Kernel {
   private ws: WebSocket | null = null;
@@ -283,6 +311,7 @@ export class Kernel {
           }
           break;
         }
+        if (this.lang === "go" && c.name === "stderr") p.stderr = (p.stderr ?? "") + c.text; // for goError: a panic's message
         p.onOutput({ kind: "stream", name: c.name, text: c.text });
         break;
       }
@@ -293,7 +322,7 @@ export class Kernel {
         break;
       case "error":
         p.ok = false;
-        p.onOutput({ kind: "error", ename: c.ename, evalue: c.evalue, traceback: c.traceback ?? [] });
+        p.onOutput(this.lang === "go" ? goError(c.ename, c.evalue, c.traceback ?? [], p.stderr) : { kind: "error", ename: c.ename, evalue: c.evalue, traceback: c.traceback ?? [] });
         break;
       case "clear_output":
         p.onClear();
@@ -378,6 +407,8 @@ export class Kernel {
     };
     const result = this.queue.then(run, run);
     this.queue = result.catch(() => {});
+    // GoNB's %reset forgets every declaration, share() and get() too: define them again after it.
+    if (this.lang === "go" && GO_RESET.test(code)) this.queue = this.queue.then(() => this.runPrelude()).catch(() => {});
     return result;
   }
 

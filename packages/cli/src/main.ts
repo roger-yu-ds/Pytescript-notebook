@@ -1,7 +1,7 @@
 // polyglot-tutor: run notebooks headless (type check, then every code cell in order).
 //
 //   polyglot-tutor run <notebook.ipynb>... [--mode learner|solutions] [--env K=V]
-//     [--python <path>] [--deno <path>] [--evcxr <path>] [--timeout <s>] [--keep-going] [--json] [--no-typecheck]
+//     [--python <path>] [--deno <path>] [--evcxr <path>] [--gonb <path>] [--timeout <s>] [--keep-going] [--json] [--no-typecheck]
 //
 // Exit codes: 0 everything passed, 1 a cell or type check failed, 2 bad arguments.
 
@@ -9,7 +9,7 @@ import { USAGE, UsageError, parseCli } from "./args.ts";
 import { runNotebooks, type Io } from "./run.ts";
 
 export { USAGE, UsageError, parseCli } from "./args.ts";
-export { findDeno, findEvcxr, findPython, runNotebooks } from "./run.ts";
+export { findDeno, findEvcxr, findGonb, findPython, runNotebooks } from "./run.ts";
 export type { CellReport, CellStatus, Io, NotebookReport, RunReport, TypeErrorReport } from "./run.ts";
 export type { Mode, RunOptions } from "./args.ts";
 

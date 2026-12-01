@@ -12,8 +12,10 @@ import {
   RuntimeUnavailableError,
   checkDeno,
   checkEvcxr,
+  checkGonb,
   defaultDeno,
   defaultEvcxr,
+  defaultGonb,
   defaultLibDir,
   denoTypes,
   formatDiagnostic,
@@ -70,6 +72,7 @@ export interface RunReport {
   python?: string;
   deno?: string;
   evcxr?: string;
+  gonb?: string;
   notebooks: NotebookReport[];
 }
 
@@ -95,6 +98,13 @@ export async function findDeno(explicit: string | undefined, env = process.env):
 export async function findEvcxr(explicit: string | undefined, env = process.env): Promise<string | undefined> {
   const candidates = [explicit, env.POLYGLOT_EVCXR, env.EVCXR_BIN, defaultEvcxr(env), "evcxr_jupyter"].filter((c): c is string => !!c);
   for (const c of candidates) if ((await checkEvcxr(c)).ok) return c;
+  return undefined;
+}
+
+/** `--gonb`, then $POLYGLOT_GONB, $GONB_BIN, go install's bin dir, then `gonb` on PATH. Only probed when a notebook has Go cells. */
+export async function findGonb(explicit: string | undefined, env = process.env): Promise<string | undefined> {
+  const candidates = [explicit, env.POLYGLOT_GONB, env.GONB_BIN, defaultGonb(env), "gonb"].filter((c): c is string => !!c);
+  for (const c of candidates) if ((await checkGonb(c, env)).ok) return c;
   return undefined;
 }
 
@@ -162,6 +172,7 @@ const RUNTIME_FLAG = {
   python: "Pass --python or set POLYGLOT_PYTHON.",
   typescript: "Pass --deno or set POLYGLOT_DENO.",
   rust: "Pass --evcxr or set POLYGLOT_EVCXR.",
+  go: "Pass --gonb or set POLYGLOT_GONB.",
 } as const;
 
 const indent = (text: string, by = "    ") => text.replace(/^(?=.)/gm, by);
@@ -169,27 +180,30 @@ const indent = (text: string, by = "    ") => text.replace(/^(?=.)/gm, by);
 export async function runNotebooks(opts: RunOptions, io: Io, cwd = process.cwd()): Promise<RunReport> {
   const python = findPython(opts.python, cwd);
   const deno = await findDeno(opts.deno);
-  const usesRust = opts.notebooks.some((f) => {
+  const langs = new Set<string>();
+  for (const f of opts.notebooks) {
     try {
-      return fromIpynb(path.basename(f), JSON.parse(readFileSync(f, "utf8"))).cells.some((c) => c.type === "code" && c.lang === "rust");
+      for (const c of fromIpynb(path.basename(f), JSON.parse(readFileSync(f, "utf8"))).cells) if (c.type === "code" && c.lang) langs.add(c.lang);
     } catch {
-      return false; // reported when the notebook runs
+      // reported when the notebook runs
     }
-  });
-  const evcxr = usesRust ? await findEvcxr(opts.evcxr) : undefined;
+  }
+  const evcxr = langs.has("rust") ? await findEvcxr(opts.evcxr) : undefined;
+  const gonb = langs.has("go") ? await findGonb(opts.gonb) : undefined;
   const say = (text: string) => !opts.json && io.stdout(text);
   const stateDir = mkdtempSync(path.join(os.tmpdir(), "polyglot-tutor-run-"));
   const runtime = new Runtime({
     python,
     deno,
     evcxr,
+    gonb,
     stateDir,
     env: { ...opts.env, POLYGLOT_TUTOR_MODE: opts.mode },
     log: (m, level) => level !== "info" && io.stderr(`${m}\n`),
   });
   let denoLib: Promise<string | undefined> | undefined;
   const denoTypesText = () => (denoLib ??= deno ? denoTypes(deno).catch(() => undefined) : Promise.resolve(undefined));
-  const report: RunReport = { ok: true, mode: opts.mode, python, deno, evcxr, notebooks: [] };
+  const report: RunReport = { ok: true, mode: opts.mode, python, deno, evcxr, gonb, notebooks: [] };
   try {
     for (const file of opts.notebooks) {
       const rel = path.relative(cwd, file) || file;
