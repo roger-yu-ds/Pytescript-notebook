@@ -1,4 +1,5 @@
-// `polyglot-tutor run` on real kernels (the repo's .venv and Deno, or POLYGLOT_PYTHON / POLYGLOT_DENO).
+// `polyglot-tutor run` on real kernels (the repo's .venv and Deno, or POLYGLOT_PYTHON / POLYGLOT_DENO; Rust
+// tests need evcxr_jupyter: POLYGLOT_EVCXR, EVCXR_BIN, ~/.cargo/bin or PATH).
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { checkDeno, defaultDeno, toIpynb, venvPython, type Cell } from "@polyglot-tutor/core";
-import { main } from "../src/main.ts";
+import { findEvcxr, main } from "../src/main.ts";
 import type { RunReport } from "../src/run.ts";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -15,11 +16,13 @@ const python = process.env.POLYGLOT_PYTHON ?? process.env.PYTHON_BIN ?? venvPyth
 const deno = process.env.POLYGLOT_DENO ?? process.env.DENO_BIN ?? defaultDeno();
 // Deno is probed by running it: a PATH entry or a Windows path without .exe spawns fine but fails an existence check.
 const runtimes = existsSync(python) && (await checkDeno(deno)) ? false : `needs ${python} and a working ${deno}`;
+const evcxr = await findEvcxr(undefined);
+const rust = runtimes || (evcxr ? false : "needs evcxr_jupyter (cargo install evcxr_jupyter --locked --version 0.22.0, or set POLYGLOT_EVCXR)");
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "polyglot-cli-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
-type Spec = { lang: "python" | "typescript" | "sql"; source: string } | { prompt: string } | { md: string };
+type Spec = { lang: "python" | "typescript" | "sql" | "rust"; source: string } | { prompt: string } | { md: string };
 
 /** Write a notebook in the web app's format; returns its path. */
 function notebook(name: string, cells: Spec[], dir = tmp): string {
@@ -41,7 +44,7 @@ function notebook(name: string, cells: Spec[], dir = tmp): string {
 async function cli(...args: string[]) {
   let stdout = "";
   let stderr = "";
-  const code = await main([...args, "--python", python, "--deno", deno], { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) }, tmp);
+  const code = await main([...args, "--python", python, "--deno", deno, ...(evcxr ? ["--evcxr", evcxr] : [])], { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) }, tmp);
   return { code, stdout, stderr, all: stdout + stderr };
 }
 
@@ -239,4 +242,44 @@ test("a notebook that can't be read is reported, and the other notebooks still r
   assert.match(r.stdout, /could not read broken\.ipynb/);
   assert.match(r.stdout, /fine\n/);
   assert.match(r.stdout, /✗ 2 notebooks, 1 failed/);
+});
+
+test("the Python + Rust example runs: values pass both ways and Rust keeps its state across cells", { skip: rust }, async () => {
+  const r = await cli("run", path.join(repo, "examples", "python-and-rust.ipynb"));
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.stdout, /\[5\] rust\n\s+5133 primes below 50000 in Rust/);
+  assert.match(r.stdout, /⇄ shared "rust_result": object \{"count":5133,/);
+  assert.match(r.stdout, /Python and Rust agree: 5133 primes/);
+  assert.match(r.stdout, /skipped 1 prompt cell/);
+  assert.match(r.stdout, /✓ \S*python-and-rust\.ipynb: 4 cells ran$/m);
+});
+
+test("Rust cells: compile errors and panics fail the run, --mode/--env reach the kernel, --timeout interrupts, --json reports evcxr", { skip: rust }, async () => {
+  const nb = notebook("rusty.ipynb", [
+    { lang: "rust", source: 'let mode = std::env::var("POLYGLOT_TUTOR_MODE").unwrap();\nprintln!("rust {mode} {}", std::env::var("COURSE").unwrap_or("-".into()));' },
+    { lang: "rust", source: 'let n: i32 = "seven";' },
+    { lang: "rust", source: 'println!("{mode} still here");\nlet v: Vec<i32> = vec![];\nprintln!("{}", v[3]);' },
+    { lang: "rust", source: "std::thread::sleep(std::time::Duration::from_secs(60));" },
+    { lang: "rust", source: 'println!("after the timeout");' },
+  ]);
+  let r = await cli("run", nb, "--mode", "solutions", "--env", "COURSE=aef");
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /rust solutions aef/);
+  assert.match(r.stdout, /\[E0308\] Error: mismatched types/);
+  assert.match(r.stdout, /stopped at cell 2/);
+  assert.doesNotMatch(r.stdout, /still here/);
+
+  r = await cli("run", nb, "--keep-going", "--timeout", "5", "--json");
+  const report = JSON.parse(r.stdout) as RunReport;
+  assert.equal(report.evcxr, evcxr);
+  const cells = report.notebooks[0].cells;
+  assert.deepEqual(cells.map((c) => c.status), ["ok", "error", "error", "timeout", "ok"]);
+  assert.deepEqual(cells[2].outputs.at(-1), {
+    kind: "error",
+    ename: "panic",
+    evalue: "index out of bounds: the len is 0 but the index is 3",
+    traceback: ["thread panicked: index out of bounds: the len is 0 but the index is 3"],
+  });
+  assert.ok(cells[2].outputs.some((o) => o.kind === "stream" && o.text.includes("learner still here")), "variables from cell 1 survive the compile error");
+  assert.ok(cells[4].outputs.some((o) => o.kind === "stream" && o.text === "after the timeout\n"), "the kernel runs the next cell after the interrupt");
 });

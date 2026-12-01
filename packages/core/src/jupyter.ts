@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import WebSocket from "ws";
+import { RUST_PANIC_MARKER } from "./preludes.ts";
 import { REQUIRED_PYTHON_MODULES } from "./runtimes.ts";
 import type { KernelLang as Lang, KernelState, Output } from "./types.ts";
 
@@ -24,6 +25,8 @@ export interface JupyterServerOptions {
   jupyterPath?: string;
   /** Extra environment variables for the server, inherited by every kernel it starts. */
   env?: Record<string, string>;
+  /** Folders put on the kernels' PATH (after the Python's own), e.g. ~/.cargo/bin for evcxr's cargo and rustc. */
+  pathDirs?: string[];
   log?: Logger;
 }
 
@@ -65,7 +68,7 @@ export class JupyterServer {
       const env = { ...process.env, ...this.opts.env };
       if (this.opts.jupyterPath) env.JUPYTER_PATH = [this.opts.jupyterPath, env.JUPYTER_PATH].filter(Boolean).join(path.delimiter);
       // Tools installed next to python (e.g. a venv's scripts) come first on PATH.
-      env.PATH = [path.dirname(this.opts.python), env.PATH].filter(Boolean).join(path.delimiter);
+      env.PATH = [path.dirname(this.opts.python), ...(this.opts.pathDirs ?? []), env.PATH].filter(Boolean).join(path.delimiter);
       this.proc = spawn(
         this.opts.python,
         [
@@ -176,8 +179,31 @@ export function setupWarning(lang: string, error: string): string {
   return `⚠ Polyglot Tutor couldn't finish setting up the ${lang} kernel: ${error}\nCells still run, but ${features} won't work. ${fix}\n\n`;
 }
 
-/** How long a Deno cell's run waits for late output after its idle status. */
-const DENO_SETTLE_MS = 100;
+/** How long a Deno or Rust cell's run waits for late output after its idle status. */
+const SETTLE_MS = 100;
+
+/** The text of a Rust string literal as `{:?}` prints it ("a\nb" → a, newline, b). */
+export function unquoteRust(literal: string): string {
+  const body = literal.replace(/^"/, "").replace(/"$/, "");
+  const simple: Record<string, string> = { n: "\n", r: "\r", t: "\t", "0": "\0", "\\": "\\", '"': '"', "'": "'" };
+  return body.replace(/\\(u\{([0-9a-fA-F]+)\}|.)/g, (_m, esc: string, hex?: string) => (hex ? String.fromCodePoint(parseInt(hex, 16)) : (simple[esc] ?? esc)));
+}
+
+/**
+ * Split a Rust kernel's stderr text into plain text and the panics the prelude's
+ * hook reported (RUST_PANIC_MARKER + the Debug-quoted message, one per line).
+ */
+export function splitRustPanics(text: string): { text: string; panics: string[] } {
+  if (!text.includes(RUST_PANIC_MARKER)) return { text, panics: [] };
+  const panics: string[] = [];
+  const kept = text.split(/(?<=\n)/).filter((line) => {
+    const at = line.indexOf(RUST_PANIC_MARKER);
+    if (at < 0) return true;
+    panics.push(unquoteRust(line.slice(at + RUST_PANIC_MARKER.length).trim()));
+    return false;
+  });
+  return { text: kept.join(""), panics };
+}
 
 export class Kernel {
   private ws: WebSocket | null = null;
@@ -246,9 +272,20 @@ export class Kernel {
     if (!p || !pid) return;
     const c = msg.content;
     switch (type) {
-      case "stream":
+      case "stream": {
+        if (this.lang === "rust" && c.name === "stderr") {
+          // evcxr reports a panic as stderr text and the run as ok: make it the cell's error.
+          const { text, panics } = splitRustPanics(c.text);
+          if (text) p.onOutput({ kind: "stream", name: c.name, text });
+          for (const message of panics) {
+            p.ok = false;
+            p.onOutput({ kind: "error", ename: "panic", evalue: message, traceback: [`thread panicked: ${message}`] });
+          }
+          break;
+        }
         p.onOutput({ kind: "stream", name: c.name, text: c.text });
         break;
+      }
       case "display_data":
       case "execute_result":
       case "update_display_data":
@@ -275,8 +312,9 @@ export class Kernel {
 
   /**
    * A run is done once its reply and its idle status are in. Deno's kernel
-   * forwards console output to iopub from another task, so a cell's last lines
-   * can arrive after idle: for it, every message restarts a short quiet spell
+   * forwards console output to iopub from another task, and evcxr forwards its
+   * child process's output from another thread, so a cell's last lines can
+   * arrive after idle: for them, every message restarts a short quiet spell
    * and the run finishes when none came.
    */
   private finish(pid: string, p: PendingRun) {
@@ -284,9 +322,9 @@ export class Kernel {
       this.pending.delete(pid);
       p.resolve({ ok: p.ok, executionCount: p.executionCount });
     };
-    if (this.lang !== "typescript") return done();
+    if (this.lang === "python") return done();
     clearTimeout(p.settle);
-    p.settle = setTimeout(done, DENO_SETTLE_MS);
+    p.settle = setTimeout(done, SETTLE_MS);
   }
 
   private send(code: string, silent: boolean, onOutput: (o: Output) => void, onClear: () => void) {
@@ -345,6 +383,13 @@ export class Kernel {
 
   async interrupt() {
     await this.server.api("POST", `/api/kernels/${this.id}/interrupt`);
+    if (this.lang === "rust") {
+      // evcxr interrupts by killing the process that runs cells (its variables go with it; functions and types
+      // stay). The next run starts a new one, which hasn't run the prelude's statements (chdir, panic hook): run
+      // them again before anything queued after the interrupt.
+      const again = this.queue.then(() => this.runPrelude());
+      this.queue = again.catch(() => {});
+    }
   }
 
   async restart() {

@@ -3,10 +3,26 @@
 import type { CellColors } from "./cell-colors.ts";
 
 export type CellType = "markdown" | "code" | "prompt";
-export type Lang = "python" | "typescript" | "sql";
-/** Which kernel runs a language: SQL runs on DuckDB inside the Python kernel. */
-export type KernelLang = "python" | "typescript";
-export const kernelOf = (l: Lang): KernelLang => (l === "typescript" ? "typescript" : "python");
+export type Lang = "python" | "typescript" | "sql" | "rust";
+/** Which kernel runs a language: SQL runs on DuckDB inside the Python kernel; Rust runs on evcxr. */
+export type KernelLang = "python" | "typescript" | "rust";
+export const kernelOf = (l: Lang): KernelLang => (l === "typescript" || l === "rust" ? l : "python");
+/** Every code-cell language and every kernel, in display order. */
+export const LANGS: readonly Lang[] = ["python", "typescript", "sql", "rust"];
+export const KERNEL_LANGS: readonly KernelLang[] = ["python", "typescript", "rust"];
+/** Human names of the kernels (status bars, menus). */
+export const KERNEL_LABELS: Record<KernelLang, string> = { python: "Python", typescript: "TypeScript", rust: "Rust" };
+/** Rust is optional: status bars show its kernel only for notebooks with Rust cells, or once it has started. */
+export const showsKernel = (lang: KernelLang, state: KernelState, cells: readonly { type: CellType; lang?: Lang }[]) =>
+  lang !== "rust" || state !== "off" || cells.some((c) => c.type === "code" && c.lang === "rust");
+/** What a kernel's tooltip adds to its state. */
+export const KERNEL_NOTES: Record<KernelLang, string> = {
+  python: "Also runs SQL cells.",
+  typescript: "",
+  rust: "evcxr compiles every cell. It takes a few seconds to start (it compiles share()/get() first), and the first cell a little longer. An interrupt stops the cell and loses the variables; functions and types stay.",
+};
+/** Every kernel off (a notebook's state before anything ran). */
+export const kernelsOff = (): Record<KernelLang, KernelState> => ({ python: "off", typescript: "off", rust: "off" });
 export type PromptMode = "hint" | "answer";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
