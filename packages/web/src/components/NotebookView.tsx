@@ -79,6 +79,8 @@ export function NotebookView({ name, settings, onSettings }: Props) {
   const [markerTick, setMarkerTick] = useState(0);
   const ranSource = useRef(new Map<string, string>());
   const sentReqs = useRef(new Map<string, AskRequest>()); // cellId (or "warm") → request in flight
+  /** Run all waits for each cell's runDone before sending the next (cellId → resolve). */
+  const runWaiters = useRef(new Map<string, () => void>());
   const deleted = useRef<{ cell: Cell; index: number }[]>([]);
   const lastLang = useRef<Lang>("typescript");
 
@@ -180,6 +182,8 @@ export function NotebookView({ name, settings, onSettings }: Props) {
             patchCell(m.cellId, (c) => ({ ...c, outputs: [] }));
             break;
           case "runDone":
+            runWaiters.current.get(m.cellId)?.();
+            runWaiters.current.delete(m.cellId);
             patchCell(m.cellId, (c) => ({ ...c, executionCount: m.executionCount }));
             setRunning((s) => {
               const n = new Set(s);
@@ -328,10 +332,20 @@ export function NotebookView({ name, settings, onSettings }: Props) {
         insertAt(i + 1, kind.type === "code" ? kind.lang : kind.type, source, edit);
       },
       escape: () => setEditing(false),
-      runAll: (until) => {
+      runAll: async (until) => {
+        // One cell at a time, in order, even across kernels: each kernel queues its own cells, but a Python cell
+        // that get()s what a Go cell share()s must wait for it (and a Go or Rust kernel takes seconds to start).
         const list = cs();
         const end = until ?? list.length;
-        for (const c of list.slice(0, end)) if (c.type === "code" && c.source.trim()) void runCell(c);
+        const code = list.slice(0, end).filter((c) => c.type === "code" && c.source.trim());
+        for (const c of code) setRunning((s) => new Set(s).add(c.id));
+        for (const c of code) {
+          if (!cellsRef.current?.some((x) => x.id === c.id)) continue; // deleted meanwhile
+          await new Promise<void>((resolve) => {
+            runWaiters.current.set(c.id, resolve);
+            void runCell(c);
+          });
+        }
       },
       insertAt: (index, kind) => void insertAt(index, kind),
     };
@@ -425,6 +439,9 @@ export function NotebookView({ name, settings, onSettings }: Props) {
         case "r":
           if (cell) actions.setKind(cell.id, "rust");
           break;
+        case "g":
+          if (cell) actions.setKind(cell.id, "go");
+          break;
         case "i":
           if (double("i") && cell?.type === "code") send({ t: "interrupt", notebook: name, lang: kernelOf(cell.lang ?? "python") });
           break;
@@ -513,9 +530,9 @@ export function NotebookView({ name, settings, onSettings }: Props) {
           />
         ))}
         <div className="add-row">
-          {(["typescript", "python", "sql", "rust", "markdown", "prompt"] as CellKind[]).map((k) => (
+          {(["typescript", "python", "sql", "rust", "go", "markdown", "prompt"] as CellKind[]).map((k) => (
             <button key={k} onClick={() => actions.insertAt(cells.length, k)}>
-              + {{ typescript: "TypeScript", python: "Python", sql: "SQL", rust: "Rust", markdown: "Markdown", prompt: "✨ Prompt" }[k]}
+              + {{ typescript: "TypeScript", python: "Python", sql: "SQL", rust: "Rust", go: "Go", markdown: "Markdown", prompt: "✨ Prompt" }[k]}
             </button>
           ))}
         </div>
