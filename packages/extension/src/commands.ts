@@ -2,7 +2,7 @@
 
 import * as vscode from "vscode";
 import { readFile } from "node:fs/promises";
-import { MODELS, newCellId, toIpynb, type KernelLang } from "@polyglot-tutor/core/browser";
+import { KERNEL_LABELS, KERNEL_LANGS, MODELS, newCellId, toIpynb, type KernelLang } from "@polyglot-tutor/core/browser";
 import type { ApiKeys } from "./apiKey.ts";
 import { setModel, tutorSettings } from "./config.ts";
 import { NOTEBOOK_TYPE, PROMPT_LANG, cellFlags, cellId, isCodeLang, toCellData, withFlags, type CellFlags } from "./convert.ts";
@@ -107,12 +107,13 @@ export function registerCommands(d: CommandDeps): vscode.Disposable[] {
     }),
 
     reg("cellToTypeScript", (arg?: unknown) => setCellLanguage("typescript", arg)),
+    reg("cellToRust", (arg?: unknown) => setCellLanguage("rust", arg)),
     reg("cellToPython", (arg?: unknown) => setCellLanguage("python", arg)),
     reg("cellToPrompt", (arg?: unknown) => setCellLanguage(PROMPT_LANG, arg)),
 
     reg("kernelMenu", async (lang?: KernelLang) => {
-      const langs: KernelLang[] = lang ? [lang] : ["python", "typescript"];
-      const name = lang === "python" ? "Python" : lang === "typescript" ? "TypeScript" : "all";
+      const langs: KernelLang[] = lang ? [lang] : [...KERNEL_LANGS];
+      const name = lang ? KERNEL_LABELS[lang] : "all";
       const pick = await vscode.window.showQuickPick(
         [
           { label: `$(debug-stop) Interrupt ${name} kernel${lang ? "" : "s"}`, action: "interrupt" as const },
@@ -122,8 +123,8 @@ export function registerCommands(d: CommandDeps): vscode.Disposable[] {
       );
       if (pick) await kernelAction(pick.action, langs);
     }),
-    reg("restartKernels", () => kernelAction("restart", ["python", "typescript"])),
-    reg("interruptKernels", () => kernelAction("interrupt", ["python", "typescript"])),
+    reg("restartKernels", () => kernelAction("restart", [...KERNEL_LANGS])),
+    reg("interruptKernels", () => kernelAction("interrupt", [...KERNEL_LANGS])),
 
     reg("keepWarm", async () => {
       const ed = activeNotebook();

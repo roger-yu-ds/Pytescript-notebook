@@ -21,3 +21,11 @@ test("raw HTML in answers is escaped, and the copy source is exact", () => {
   assert.doesNotMatch(html, /<img/);
   assert.match(html, /<textarea class="pt-src" hidden>select &#39;&lt;b&gt;&#39; as x\n<\/textarea>/);
 });
+
+test("Rust code blocks are highlighted and can be inserted as Rust cells", () => {
+  for (const tag of ["rust", "rs"]) {
+    const html = createMarkdown(true).render(`\`\`\`${tag}\nfn main() { let x: u32 = 1; }\n\`\`\``);
+    assert.match(html, /data-action="insert" data-lang="rust"/);
+    assert.match(html, /hljs-keyword">fn</);
+  }
+});

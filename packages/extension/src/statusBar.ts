@@ -11,7 +11,12 @@ import {
   modelInfo,
   staleFrom,
   toContextCells,
+  KERNEL_LABELS,
+  KERNEL_LANGS,
+  KERNEL_NOTES,
+  showsKernel,
   type KernelLang,
+  type Lang,
   type KernelState,
 } from "@polyglot-tutor/core/browser";
 import { affectsTutor, tutorSettings } from "./config.ts";
@@ -25,7 +30,7 @@ const KERNEL_ICON: Record<KernelState, string> = {
   busy: "$(loading~spin)",
   dead: "$(error)",
 };
-const LABEL: Record<KernelLang, string> = { python: "Python", typescript: "TypeScript" };
+const LABEL: Record<KernelLang, string> = KERNEL_LABELS;
 
 /** Ring glyphs from our icon font, one per eighth (see media/ring-font). */
 export const ringIcon = (fraction: number) => `$(polyglot-ring-${Math.max(0, Math.min(8, Math.round(fraction * 8)))})`;
@@ -48,7 +53,7 @@ export class StatusBar implements vscode.Disposable {
       item.command = { title: "Kernel actions", command: "polyglotTutor.kernelMenu", arguments: [lang] };
       return item;
     };
-    this.kernels = { python: kernel("python", 50), typescript: kernel("typescript", 49) };
+    this.kernels = { python: kernel("python", 50), typescript: kernel("typescript", 49), rust: kernel("rust", 48) };
     this.model.name = "Polyglot Tutor: model";
     this.model.command = "polyglotTutor.selectModel";
     this.ring.name = "Polyglot Tutor: context";
@@ -71,7 +76,7 @@ export class StatusBar implements vscode.Disposable {
   }
 
   private all() {
-    return [this.kernels.python, this.kernels.typescript, this.model, this.ring, this.cache];
+    return [...Object.values(this.kernels), this.model, this.ring, this.cache];
   }
 
   refresh() {
@@ -80,19 +85,25 @@ export class StatusBar implements vscode.Disposable {
       for (const i of this.all()) i.hide();
       return;
     }
-    const state = this.states.get(nb.uri);
-    for (const lang of ["python", "typescript"] as const) {
-      const item = this.kernels[lang];
-      const s = state.kernels[lang];
-      item.text = `${KERNEL_ICON[s]} ${LABEL[lang]}`;
-      item.tooltip = `${LABEL[lang]} kernel: ${s}${lang === "python" ? " (also runs SQL cells)" : ""}. Click to interrupt or restart.`;
-      item.show();
-    }
+    this.renderKernels(nb);
     const settings = tutorSettings();
     this.model.text = `$(sparkle) ${modelInfo(settings.model).label}`;
     this.model.tooltip = "Tutor model. Click to change.";
     this.model.show();
     this.recompute();
+  }
+
+  private renderKernels(nb: vscode.NotebookDocument) {
+    const state = this.states.get(nb.uri);
+    const cells = nb.getCells().map((c) => ({ type: c.kind === vscode.NotebookCellKind.Code ? ("code" as const) : ("markdown" as const), lang: c.document.languageId as Lang }));
+    for (const lang of KERNEL_LANGS) {
+      const item = this.kernels[lang];
+      const s = state.kernels[lang];
+      item.text = `${KERNEL_ICON[s]} ${LABEL[lang]}`;
+      item.tooltip = `${LABEL[lang]} kernel: ${s}. ${KERNEL_NOTES[lang] ? `${KERNEL_NOTES[lang]} ` : ""}Click to interrupt or restart.`;
+      if (showsKernel(lang, s, cells)) item.show();
+      else item.hide();
+    }
   }
 
   private refreshRingSoon() {
@@ -105,6 +116,7 @@ export class StatusBar implements vscode.Disposable {
     const nb = this.active();
     if (!nb) return;
     const settings = tutorSettings();
+    this.renderKernels(nb);
     const cells = nb.getCells().map(fromCell);
     const cache = this.states.get(nb.uri).cache[settings.model];
     this.stale = cache ? staleFrom(cells, cache) : null;

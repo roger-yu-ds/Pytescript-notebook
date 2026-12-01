@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Rust cells (language `rust`) run on the evcxr Jupyter kernel, which keeps variables and functions across cells. Compile errors and panics fail the cell. `share(name, json)` / `get(name)` pass JSON text to and from the other languages. Install evcxr yourself (`cargo install evcxr_jupyter --locked --version 0.22.0`); `polyglotTutor.evcxrPath` points at another copy. `R` in command mode (and "Change Cell to Rust") makes a Rust cell. The Rust kernel shows in the status bar for notebooks with Rust cells.
 - Tutor Prompt cells are tinted (and marked in the scrollbar) so they stand out from code cells. The colours are theme colours (`polyglotTutor.promptCellBackground`, `polyglotTutor.promptCellRuler`) you can override in `workbench.colorCustomizations`; `polyglotTutor.tintPromptCells` turns it off.
 - Imports in TypeScript cells are typed for real: `npm:`, `jsr:`, `node:`, URLs and `deno.json` import-map names are resolved by Deno in the notebook's folder, and the checker, completions and hover use the packages' declarations. A package Deno can't resolve reports "Cannot find module" with Deno's message.
 - A cell with an import (a module) now shares its names with the cells below it, in the checker and in completions.

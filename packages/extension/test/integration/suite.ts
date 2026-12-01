@@ -245,6 +245,43 @@ test("Insert prompt cell command adds a tutor-prompt cell below the selection", 
   assert.equal(ed.notebook.cellAt(1).document.languageId, "tutor-prompt");
 });
 
+const noRust = process.env.POLYGLOT_TEST_EVCXR ? false : "evcxr_jupyter isn't installed (cargo install evcxr_jupyter --locked --version 0.22.0, or set POLYGLOT_EVCXR)";
+
+test(
+  "runs Rust on evcxr: state persists across cells, compile errors and panics fail the cell, share/get reach Python",
+  async () => {
+    const ed = await openWithTutor(
+      "rust.ipynb",
+      ipynb([
+        { type: "code", lang: "rust", source: "let squares: Vec<u32> = (1..=4).map(|x| x * x).collect();\nfn total(v: &[u32]) -> u32 { v.iter().sum() }" },
+        { type: "code", lang: "rust", source: 'println!("total {}", total(&squares));\nshare("squares", format!("{:?}", squares));' },
+        { type: "code", lang: "rust", source: 'let wrong: u32 = "x";' },
+        { type: "code", lang: "rust", source: 'panic!("stop here");' },
+        { type: "code", lang: "python", source: "print(sum(get('squares')))" },
+      ]),
+    );
+    const nb = ed.notebook;
+    assert.equal(nb.cellAt(0).document.languageId, "rust");
+    let cell = await runCell(nb, 0);
+    assert.equal(cell.executionSummary?.success, true, text(cell));
+    cell = await runCell(nb, 1);
+    assert.equal(cell.executionSummary?.success, true, text(cell));
+    assert.match(text(cell), /total 30/);
+    cell = await runCell(nb, 2);
+    assert.equal(cell.executionSummary?.success, false);
+    assert.match(text(cell), /mismatched types/);
+    cell = await runCell(nb, 3);
+    assert.equal(cell.executionSummary?.success, false, "a panic fails the cell");
+    assert.match(text(cell), /stop here/);
+    cell = await runCell(nb, 4);
+    assert.match(text(cell), /^30$/m);
+    assert.equal(api().states.get(nb.uri).kernels.rust, "idle", "the Rust kernel state reaches the status bar");
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+  },
+  300_000,
+  noRust,
+);
+
 test("the T / Y / P commands change the selected cells' language, turning a Markdown cell into code first, and the change is saved", async () => {
   const ed = await openWithTutor(
     "celltype.ipynb",
@@ -266,6 +303,8 @@ test("the T / Y / P commands change the selected cells' language, turning a Mark
   assert.equal(language(1), "typescript");
   await run("polyglotTutor.cellToPython", 2);
   assert.equal(language(2), "python");
+  await run("polyglotTutor.cellToRust", 3);
+  assert.equal(language(3), "rust");
   await run("polyglotTutor.cellToPrompt", 3);
   assert.equal(language(3), "tutor-prompt");
   assert.equal(nb.cellAt(3).kind, vscode.NotebookCellKind.Code, "a prompt cell is a code cell with the prompt language");

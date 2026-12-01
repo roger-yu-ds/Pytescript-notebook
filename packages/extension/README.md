@@ -2,11 +2,11 @@
 
 **Notebooks for learning to code, with an AI tutor that has read your notebook.**
 
-Write Python, TypeScript or SQL in notebook cells, run them, and ask questions in **Tutor Prompt** cells. The tutor (Claude) sees every cell above the question, including code, outputs, errors, type errors and charts, and answers in the context of what you actually did. By default it teaches Socratically: you get a hint and a guiding question, and the full answer only when you ask for it.
+Write Python, TypeScript, SQL or Rust in notebook cells, run them, and ask questions in **Tutor Prompt** cells. The tutor (Claude) sees every cell above the question, including code, outputs, errors, type errors and charts, and answers in the context of what you actually did. By default it teaches Socratically: you get a hint and a guiding question, and the full answer only when you ask for it.
 
 ## Features
 
-- **Three languages in one notebook.** Python (Jupyter), TypeScript (Deno) and SQL (DuckDB) cells share data: `share("name", value)` and `get("name")` work in every language, and SQL can query Python DataFrames by name.
+- **Four languages in one notebook.** Python (Jupyter), TypeScript (Deno), SQL (DuckDB) and Rust ([evcxr](https://github.com/evcxr/evcxr), optional) cells share data: `share("name", value)` and `get("name")` work in every language (in Rust as JSON text), and SQL can query Python DataFrames by name.
 - **Tutor Prompt cells.** Pick *Tutor Prompt* as the cell language and run the cell. Answers stream in as Markdown. Code blocks have **Copy** and **Insert as cell** buttons.
   - 💡 **Hint** (default) or ✅ **Answer** mode: click the item under the cell to switch.
   - 🙈 **Hide Cell from Tutor** and 📌 **Always Send Cell in Full**, from the cell toolbar.
@@ -23,7 +23,7 @@ Write Python, TypeScript or SQL in notebook cells, run them, and ask questions i
 
 1. Open the walkthrough with **Help → Welcome → Get started with Polyglot Tutor**, or run the commands below from the Command Palette.
 2. **Polyglot Tutor: Set Anthropic API Key.** Get a key at [console.anthropic.com](https://console.anthropic.com/). It is stored in VS Code's secret storage. `ANTHROPIC_API_KEY` in the environment or a workspace `.env` also works.
-3. **Polyglot Tutor: Set Up Runtimes.** This installs Python 3.13 (with Jupyter, pandas, DuckDB and Delta Lake) and Deno into the extension's own folder, after asking you to confirm each download. To use your own installs instead, set `polyglotTutor.pythonPath` and `polyglotTutor.denoPath`.
+3. **Polyglot Tutor: Set Up Runtimes.** This installs Python 3.13 (with Jupyter, pandas, DuckDB and Delta Lake) and Deno into the extension's own folder, after asking you to confirm each download. To use your own installs instead, set `polyglotTutor.pythonPath` and `polyglotTutor.denoPath`. Rust cells are optional and not installed by this command: install Rust from [rustup.rs](https://rustup.rs), then `cargo install evcxr_jupyter --locked --version 0.22.0` (a few minutes of compiling). It is found in `~/.cargo/bin`, or set `polyglotTutor.evcxrPath`.
 4. **Polyglot Tutor: Open Welcome Tour**, then keep pressing **Shift+Enter**.
 
 Existing notebooks open with **Reopen Editor With… → Polyglot Tutor**. Notebooks made with Polyglot Tutor offer to reopen themselves, and can remember that choice for the workspace.
@@ -54,6 +54,7 @@ Running cells uses VS Code's usual notebook keys (Shift+Enter, Ctrl+Enter, Alt+E
 | `polyglotTutor.context.*` | 10 / 10 / 40k / 2000 | Recent cells sent in full, block size, token budget, output limit |
 | `polyglotTutor.summaryModel` | Haiku 5.5 | Writes the summaries of old blocks |
 | `polyglotTutor.pythonPath` / `denoPath` | | Your own runtimes instead of the managed ones |
+| `polyglotTutor.evcxrPath` | | `evcxr_jupyter` for Rust cells (default: `~/.cargo/bin`) |
 | `polyglotTutor.tintPromptCells` | on | Tint Tutor Prompt cells (and mark them in the scrollbar) so they stand out |
 
 The tint is a theme colour, so you can pick your own in `settings.json`:

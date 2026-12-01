@@ -2,7 +2,7 @@
 // (one per model). Cache info survives window reloads via workspaceState.
 
 import * as vscode from "vscode";
-import type { CacheInfo, KernelLang, KernelState, SharedItem } from "@polyglot-tutor/core/browser";
+import { kernelsOff, type CacheInfo, type KernelLang, type KernelState, type SharedItem } from "@polyglot-tutor/core/browser";
 
 export interface NotebookUiState {
   kernels: Record<KernelLang, KernelState>;
@@ -24,7 +24,7 @@ export class NotebookStates implements vscode.Disposable {
     let s = this.states.get(key);
     if (!s) {
       const saved = this.memento.get<Record<string, Record<string, CacheInfo>>>(CACHE_KEY, {})[key] ?? {};
-      s = { kernels: { python: "off", typescript: "off" }, shared: [], cache: saved };
+      s = { kernels: kernelsOff(), shared: [], cache: saved };
       this.states.set(key, s);
     }
     return s;
@@ -58,7 +58,7 @@ export class NotebookStates implements vscode.Disposable {
   resetKernels(uri?: vscode.Uri) {
     for (const [key, s] of this.states) {
       if (uri && key !== uri.toString()) continue;
-      s.kernels = { python: "off", typescript: "off" };
+      s.kernels = kernelsOff();
       s.shared = [];
       this.changed.fire(vscode.Uri.parse(key));
     }

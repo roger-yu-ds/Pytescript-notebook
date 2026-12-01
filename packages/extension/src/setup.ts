@@ -1,8 +1,10 @@
 // "Polyglot Tutor: Set Up Runtimes": checks Python and Deno, and installs the
 // missing ones into the extension's storage after the user confirms each download.
+// It also reports the optional Rust kernel (evcxr), which it doesn't install:
+// that needs rustup and a cargo build of several minutes.
 
 import * as vscode from "vscode";
-import { checkDeno, checkPython, type PythonCheck } from "@polyglot-tutor/core";
+import { EVCXR_INSTALL_HELP, checkDeno, checkEvcxr, checkPython, type EvcxrCheck, type PythonCheck } from "@polyglot-tutor/core";
 import { SECTION } from "./config.ts";
 import { DENO_VERSION, PYTHON_PACKAGES, PYTHON_VERSION, installDeno, installPython, type InstallContext } from "./installers.ts";
 import { managedPaths, resolveRuntimes } from "./runtimeHost.ts";
@@ -10,6 +12,7 @@ import { managedPaths, resolveRuntimes } from "./runtimeHost.ts";
 export interface RuntimeStatus {
   python: { path?: string; source: string; check: PythonCheck | null };
   deno: { path?: string; source: string; version: string | null };
+  rust: { path?: string; source: string; check: EvcxrCheck | null };
 }
 
 /** What Python and Deno would be used now (re-resolved: an install may have just finished). */
@@ -18,6 +21,7 @@ export async function runtimeStatus(storage: vscode.Uri): Promise<RuntimeStatus>
   return {
     python: { path: r.python, source: r.pythonSource, check: r.python ? await checkPython(r.python) : null },
     deno: { path: r.deno, source: r.denoSource, version: r.deno ? await checkDeno(r.deno) : null },
+    rust: { path: r.evcxr, source: r.evcxrSource, check: r.evcxr ? await checkEvcxr(r.evcxr) : null },
   };
 }
 
@@ -95,9 +99,13 @@ export async function setupRuntimes(context: vscode.ExtensionContext, log: vscod
   status = await runtimeStatus(storage);
   const pyLine = status.python.check?.ok ? `Python ${status.python.check.version} ✓` : "Python ✗";
   const denoLine = status.deno.version ? `Deno ${status.deno.version} ✓` : "Deno ✗";
+  // Rust is optional and never installed here, so it doesn't count against "ready".
+  const rust = status.rust.check;
+  const rustLine = rust?.ok ? `Rust ✓` : "Rust (optional) ✗";
+  if (!rust?.ok) log.info(`Rust cells: ${rust?.error ?? "evcxr_jupyter not found"}. ${EVCXR_INSTALL_HELP}`);
   const ready = status.python.check?.ok && status.deno.version;
   const choice = await vscode.window.showInformationMessage(
-    `Polyglot Tutor runtimes: ${pyLine} · ${denoLine}${ready ? "" : " (run setup again to install what's missing)"}`,
+    `Polyglot Tutor runtimes: ${pyLine} · ${denoLine} · ${rustLine}${ready ? "" : " (run setup again to install what's missing)"}`,
     ...(ready ? ["Open Welcome Tour"] : ["Show Log"]),
   );
   if (choice === "Open Welcome Tour") await vscode.commands.executeCommand("polyglotTutor.openWelcome");
