@@ -18,6 +18,7 @@ const COLOR_LABELS: Record<(typeof CELL_COLOR_KINDS)[number], string> = {
   python: "Python",
   typescript: "TypeScript",
   sql: "SQL",
+  rust: "Rust",
   prompt: "✨ Prompt",
 };
 

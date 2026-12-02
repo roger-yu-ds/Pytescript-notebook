@@ -15,6 +15,8 @@ const LANG_MAP: Record<string, Lang> = {
   py: "python",
   python: "python",
   sql: "sql",
+  rs: "rust",
+  rust: "rust",
 };
 
 export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {

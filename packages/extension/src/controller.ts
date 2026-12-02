@@ -2,7 +2,7 @@
 // the core runtime and answers prompt cells with the tutor.
 
 import * as vscode from "vscode";
-import { RuntimeUnavailableError, type Output } from "@polyglot-tutor/core";
+import { KERNEL_LANGS, RuntimeUnavailableError, type Output } from "@polyglot-tutor/core";
 import { NOTEBOOK_TYPE, PROMPT_LANG, answerItems, answerOutput, cellFlags, cellId, isCodeLang, toVsOutput, type Answer } from "./convert.ts";
 import type { RuntimeHost } from "./runtimeHost.ts";
 import type { TutorService } from "./tutorService.ts";
@@ -20,9 +20,9 @@ export class TutorController implements vscode.Disposable {
     private log?: vscode.LogOutputChannel,
   ) {
     this.controller = vscode.notebooks.createNotebookController("polyglot-tutor-kernel", NOTEBOOK_TYPE, "Polyglot Tutor");
-    this.controller.supportedLanguages = ["python", "typescript", "sql", PROMPT_LANG];
+    this.controller.supportedLanguages = ["python", "typescript", "sql", "rust", PROMPT_LANG];
     this.controller.supportsExecutionOrder = true;
-    this.controller.description = "Python · TypeScript (Deno) · SQL (DuckDB) · Tutor";
+    this.controller.description = "Python · TypeScript (Deno) · SQL (DuckDB) · Rust (evcxr) · Tutor";
     this.controller.executeHandler = (cells, nb) => this.execute(cells, nb);
     this.controller.interruptHandler = (nb) => this.interrupt(nb);
   }
@@ -88,17 +88,20 @@ export class TutorController implements vscode.Disposable {
   }
 
   private runtimeHelp(e: RuntimeUnavailableError): string {
-    const what = e.lang === "python" ? "Python (with Jupyter, pandas and DuckDB)" : "Deno";
-    const setting = e.lang === "python" ? "polyglotTutor.pythonPath" : "polyglotTutor.denoPath";
+    const what = { python: "Python (with Jupyter, pandas and DuckDB)", typescript: "Deno", rust: "evcxr_jupyter" }[e.lang];
+    const setting = { python: "polyglotTutor.pythonPath", typescript: "polyglotTutor.denoPath", rust: "polyglotTutor.evcxrPath" }[e.lang];
+    const cells = { python: "Python and SQL", typescript: "TypeScript", rust: "Rust" }[e.lang];
     if (!this.warnedRuntime.has(e.lang)) {
       this.warnedRuntime.add(e.lang);
       void vscode.window
-        .showWarningMessage(`Polyglot Tutor needs ${what} to run ${e.lang === "python" ? "Python and SQL" : "TypeScript"} cells.`, "Set Up Runtimes", "Open Settings")
+        .showWarningMessage(`Polyglot Tutor needs ${what} to run ${cells} cells.`, "Set Up Runtimes", "Open Settings")
         .then((choice) => {
           if (choice === "Set Up Runtimes") void vscode.commands.executeCommand("polyglotTutor.setupRuntimes");
           if (choice === "Open Settings") void vscode.commands.executeCommand("workbench.action.openSettings", setting);
         });
     }
+    // Rust isn't installed by Set Up Runtimes (it needs rustup and a cargo build), so say how.
+    if (e.lang === "rust") return `${e.message} Then reload the window, or set ${setting}.`;
     return `${what} isn't set up. Run "Polyglot Tutor: Set Up Runtimes" from the Command Palette, or set ${setting}.`;
   }
 
@@ -163,7 +166,7 @@ export class TutorController implements vscode.Disposable {
   private async interrupt(nb: vscode.NotebookDocument) {
     this.asks.get(nb.uri.toString())?.abort();
     const s = this.host.existing(nb);
-    if (s) await Promise.all([s.interrupt("python"), s.interrupt("typescript")]);
+    if (s) await Promise.all(KERNEL_LANGS.map((lang) => s.interrupt(lang)));
   }
 
   dispose() {

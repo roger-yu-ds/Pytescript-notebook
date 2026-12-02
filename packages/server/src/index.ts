@@ -4,6 +4,7 @@
 
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +20,8 @@ import {
   collectTypes,
   createNotebook,
   defaultDeno,
+  defaultEvcxr,
+  EVCXR_INSTALL_HELP,
   denoTypes,
   kernelOf,
   listNotebooks,
@@ -46,9 +49,10 @@ const NOTEBOOK_DIR = process.env.NOTEBOOK_DIR ?? path.join(os.homedir(), "notebo
 const CONFIG_DIR = path.join(os.homedir(), ".config", "polyglot-notebook");
 const SETTINGS_FILE = process.env.SETTINGS_FILE ?? path.join(CONFIG_DIR, "settings.json");
 const DENO = process.env.DENO_BIN ?? defaultDeno();
+const EVCXR = process.env.EVCXR_BIN ?? defaultEvcxr();
 const PYTHON = process.env.PYTHON_BIN ?? venvPython(path.join(ROOT, ".venv"));
 
-const runtime = new Runtime({ python: PYTHON, deno: DENO, stateDir: path.join(os.tmpdir(), `polyglot-tutor-web-${process.pid}`) });
+const runtime = new Runtime({ python: PYTHON, deno: DENO, evcxr: existsSync(EVCXR) || !path.isAbsolute(EVCXR) ? EVCXR : undefined, stateDir: path.join(os.tmpdir(), `polyglot-tutor-web-${process.pid}`) });
 const tutor = new Tutor({
   summaryCacheFile: process.env.SUMMARY_CACHE ?? path.join(os.homedir(), ".cache", "polyglot-notebook", "summaries.json"),
   missingKeyHelp: "No Anthropic API key found. Put ANTHROPIC_API_KEY=... in the project's .env file and restart the server.",
@@ -182,7 +186,9 @@ function session(notebook: string): NotebookSession {
 const runtimeHelp = (e: RuntimeUnavailableError) =>
   e.lang === "python"
     ? `Python isn't set up: ${PYTHON} not found. See "One-time setup" in the README.`
-    : `Deno isn't set up: ${DENO} not found. See "One-time setup" in the README.`;
+    : e.lang === "typescript"
+      ? `Deno isn't set up: ${DENO} not found. See "One-time setup" in the README.`
+      : `Rust isn't set up: ${EVCXR} not found. ${EVCXR_INSTALL_HELP} Or point EVCXR_BIN in .env at it.`;
 
 // ---------- WebSocket ----------
 

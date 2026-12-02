@@ -61,11 +61,11 @@ test("the renderer, grammar and tsserver plugin entries exist", () => {
   assert.match(readFileSync(path.join(root, "scripts/package.mjs"), "utf8"), /node_modules\/polyglot-tutor-ts-plugin/);
 });
 
-test("the T / Y / P cell-language keys are bound in notebook command mode only", () => {
+test("the T / Y / R / P cell-language keys are bound in notebook command mode only", () => {
   const keys = pkg.contributes.keybindings as { command: string; key: string; when: string }[];
   assert.deepEqual(
     keys.map((k) => [k.key, k.command]),
-    [["t", "polyglotTutor.cellToTypeScript"], ["y", "polyglotTutor.cellToPython"], ["p", "polyglotTutor.cellToPrompt"]],
+    [["t", "polyglotTutor.cellToTypeScript"], ["y", "polyglotTutor.cellToPython"], ["r", "polyglotTutor.cellToRust"], ["p", "polyglotTutor.cellToPrompt"]],
   );
   for (const k of keys) {
     assert.match(k.when, /notebookEditorFocused/, "only while a notebook has focus");

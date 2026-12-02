@@ -1,15 +1,20 @@
 // A tiny test harness for the extension host (no mocha needed).
 
 type Fn = () => Promise<void> | void;
-const tests: { name: string; fn: Fn; timeout: number }[] = [];
+const tests: { name: string; fn: Fn; timeout: number; skip: string | false }[] = [];
 
-export function test(name: string, fn: Fn, timeout = 120_000) {
-  tests.push({ name, fn, timeout });
+/** `skip` (a reason) leaves the test out, saying why. */
+export function test(name: string, fn: Fn, timeout = 120_000, skip: string | false = false) {
+  tests.push({ name, fn, timeout, skip });
 }
 
 export async function runAll(): Promise<void> {
   let failed = 0;
   for (const t of tests) {
+    if (t.skip) {
+      console.log(`- ${t.name} (skipped: ${t.skip})`);
+      continue;
+    }
     const started = Date.now();
     try {
       await Promise.race([

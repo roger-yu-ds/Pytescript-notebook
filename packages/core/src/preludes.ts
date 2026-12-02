@@ -252,3 +252,117 @@ export function sqlToPython(query: string): string {
   const b64 = btoa(bin);
   return `__pn_sql(__import__("base64").b64decode("${b64}").decode(), ${as ? lit(as) : "None"})`;
 }
+
+/** A Rust string literal (escapes quotes, backslashes and control characters). */
+export const rustLit = (s: string) =>
+  `"${s.replace(/[\\"]/g, (c) => `\\${c}`).replace(/[\u0000-\u001f\u007f]/g, (c) => `\\u{${c.charCodeAt(0).toString(16)}}`)}"`;
+
+/** What the Rust prelude's panic hook writes to stderr before the message (see Kernel: it becomes an error output). */
+export const RUST_PANIC_MARKER = "\u0001polyglot-panic\u0001";
+
+/**
+ * The Rust (evcxr) prelude: chdir to the notebook's folder, a panic hook, and
+ * share()/get() for JSON text over the hub, with std only (no :dep, so no
+ * network and no extra compile). Tables arrive as JSON arrays of row objects;
+ * an array of objects shared from Rust becomes a table for Python and SQL.
+ * Parse the text with serde_json (`:dep serde_json`) when you want typed values.
+ *
+ * evcxr reports a panic as stderr text and the run as a success, so the hook
+ * prints the message (Debug-quoted, on one line) after RUST_PANIC_MARKER and
+ * the kernel turns it into an error. share() and get() panic on failure, so
+ * they fail the cell like their Python and TypeScript twins raise.
+ */
+export function rustPrelude({ hubUrl, token, cwd }: PreludeOptions): string {
+  const url = new URL(hubUrl);
+  return `
+std::env::set_current_dir(${rustLit(cwd)}).ok();
+std::panic::set_hook(Box::new(|info| {
+    let payload = info.payload();
+    let message = payload.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_else(|| "Box<dyn Any>".to_string());
+    eprintln!("${RUST_PANIC_MARKER.replace(/\u0001/g, "\\u{1}")}{:?}", message);
+}));
+
+fn __pn_http(method: &str, name: &str, body: &str) -> Result<(u16, String), String> {
+    use std::io::{Read, Write};
+    let host = ${rustLit(url.host)};
+    let mut target = String::from(${rustLit(url.pathname)});
+    if !name.is_empty() {
+        target.push('/');
+        for b in name.bytes() {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { target.push(b as char) } else { target.push_str(&format!("%{b:02X}")) }
+        }
+    }
+    target.push_str(if method == "PUT" { "?from=rust" } else { "?format=json" });
+    let unreachable = |e: std::io::Error| format!("could not reach Polyglot Tutor's share/get hub: {e}");
+    let mut stream = std::net::TcpStream::connect(host).map_err(unreachable)?;
+    let head = format!(
+        "{method} {target} HTTP/1.1\\r\\nhost: {host}\\r\\nx-polyglot-token: ${token}\\r\\ncontent-type: application/json\\r\\nx-polyglot-kind: table\\r\\ncontent-length: {}\\r\\nconnection: close\\r\\n\\r\\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(body.as_bytes())).map_err(unreachable)?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).map_err(unreachable)?;
+    let split = raw.windows(4).position(|w| w == b"\\r\\n\\r\\n").ok_or("the hub sent a malformed response")?;
+    let headers = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
+    let status: u16 = headers.split(' ').nth(1).and_then(|s| s.parse().ok()).ok_or("the hub sent a malformed response")?;
+    let mut rest = &raw[split + 4..];
+    let mut body = Vec::new();
+    if headers.contains("transfer-encoding: chunked") {
+        loop {
+            let eol = rest.windows(2).position(|w| w == b"\\r\\n").ok_or("the hub sent a malformed chunk")?;
+            let size = usize::from_str_radix(String::from_utf8_lossy(&rest[..eol]).trim(), 16).map_err(|e| e.to_string())?;
+            if size == 0 { break; }
+            body.extend_from_slice(&rest[eol + 2..eol + 2 + size]);
+            rest = &rest[eol + 4 + size..];
+        }
+    } else {
+        body = rest.to_vec();
+    }
+    Ok((status, String::from_utf8(body).map_err(|e| e.to_string())?))
+}
+
+/// Share a value with the other languages, as JSON text (e.g. from serde_json::to_string).
+/// An array of objects becomes a table, which Python gets as a DataFrame and SQL can query.
+/// Panics if the hub refuses it (e.g. the text isn't JSON).
+#[allow(dead_code)]
+fn share(name: &str, json: impl AsRef<str>) {
+    if let Err(e) = __pn_share(name, json.as_ref()) { panic!("{e}") }
+}
+
+/// Get a value shared from any language, as JSON text (tables are arrays of row objects).
+/// Panics if nothing has been shared under that name.
+#[allow(dead_code)]
+fn get(name: &str) -> String {
+    __pn_get(name).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn __pn_share(name: &str, json: &str) -> Result<(), String> {
+    match __pn_http("PUT", name, json)? {
+        (200, item) => {
+            // The hub answers with the item as JSON; its summary is a plain string.
+            let mut summary = String::new();
+            let mut escaped = false;
+            for c in item.split("\\"summary\\":\\"").nth(1).unwrap_or("").chars() {
+                match (escaped, c) {
+                    (true, _) => { summary.push(c); escaped = false }
+                    (false, '\\\\') => escaped = true,
+                    (false, '"') => break,
+                    _ => summary.push(c),
+                }
+            }
+            println!("⇄ shared \\"{name}\\": {summary}");
+            Ok(())
+        }
+        (_, text) => Err(format!("share failed: {text}")),
+    }
+}
+
+fn __pn_get(name: &str) -> Result<String, String> {
+    match __pn_http("GET", name, "")? {
+        (200, text) => Ok(text),
+        (404, _) => Err(format!("Nothing has been shared as \\"{name}\\" yet.")),
+        (_, text) => Err(format!("get failed: {text}")),
+    }
+}
+`;
+}

@@ -1,11 +1,11 @@
 // .ipynb (nbformat 4) codec. Polyglot-specific data lives in
 // metadata.polyglot so files still open in Jupyter and on GitHub:
-//   - code cells: metadata.polyglot.lang = "python" | "typescript" | "sql"
+//   - code cells: metadata.polyglot.lang = "python" | "typescript" | "sql" | "rust"
 //   - prompt cells: markdown cells (readable anywhere) with the question,
 //     answer, mode and usage in metadata.polyglot (type: "prompt")
 // Browser-safe.
 
-import type { Cell, Notebook, Output } from "./types.ts";
+import { LANGS, type Cell, type Lang, type Notebook, type Output } from "./types.ts";
 
 /** Short random cell id (nbformat 4.5 ids). */
 export const newCellId = () => Math.random().toString(36).slice(2, 10).padEnd(8, "0");
@@ -46,7 +46,9 @@ function outputToIpynb(o: Output): any {
 
 /** Parse an .ipynb document (already JSON-parsed). */
 export function fromIpynb(name: string, nb: any): Notebook {
-  const defaultLang = nb?.metadata?.kernelspec?.name === "deno" ? "typescript" : "python";
+  // A plain Jupyter notebook's cells take its kernel's language (Deno's spec is "deno", evcxr's is "rust").
+  const spec = nb?.metadata?.kernelspec?.name;
+  const defaultLang: Lang = spec === "deno" ? "typescript" : spec === "rust" ? "rust" : "python";
   const cells: Cell[] = (nb.cells ?? []).map((c: any): Cell => withoutUndefined(parseCell(c, defaultLang)));
   const { polyglot: _ours, ...meta } = nb?.metadata ?? {};
   return { name, cells, ...(Object.keys(meta).length ? { meta } : {}) };
@@ -57,7 +59,7 @@ function withoutUndefined<T extends object>(o: T): T {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 }
 
-function parseCell(c: any, defaultLang: "python" | "typescript"): Cell {
+function parseCell(c: any, defaultLang: Lang): Cell {
   const { polyglot: meta = {}, ...rest } = c.metadata ?? {};
   const id = typeof c.id === "string" && c.id ? c.id : newCellId();
   const common = {
@@ -82,7 +84,7 @@ function parseCell(c: any, defaultLang: "python" | "typescript"): Cell {
     return {
       ...common,
       type: "code",
-      lang: ["typescript", "python", "sql"].includes(meta.lang) ? meta.lang : defaultLang,
+      lang: LANGS.includes(meta.lang) ? meta.lang : defaultLang,
       source: joinSrc(c.source),
       outputs: (c.outputs ?? []).map(outputFromIpynb).filter(Boolean) as Output[],
       executionCount: c.execution_count ?? null,

@@ -3,7 +3,7 @@
 (Originally "Polyglot Notebook"; the first part below describes the web app.)
 
 A local notebook for learning to code. Cells can be Markdown,
-Python, TypeScript, SQL, or **Prompt** — an AI tutor that sees every cell above
+Python, TypeScript, SQL, Rust (added later, see the last part), or **Prompt** — an AI tutor that sees every cell above
 it (source, outputs, errors, earlier Q&A) and answers in context.
 
 Agreed in a design interview on 2026-11-03.
@@ -23,6 +23,7 @@ Agreed in a design interview on 2026-11-03.
 | Python     | ipykernel. Rich output: images, HTML tables, plots. |
 | TypeScript | Deno's Jupyter kernel. Monaco gives full type-checking (squiggles, hover, autocomplete). Type errors are shown on the cell, don't block execution, and are included in AI context. |
 | SQL        | DuckDB inside the Python kernel; queries Python DataFrames by name, shared tables, and earlier SQL tables. `-- as: name` saves + shares the result. |
+| Rust       | evcxr's Jupyter kernel (optional). Compiled per cell; state persists. See "Rust cells" below. |
 | Prompt     | One question + one answer per cell. Streams markdown. Editable / regenerable. Hint ↔ Answer toggle (default Hint). |
 
 - Execution model: Jupyter-style (any order, persistent state), plus *Run all
@@ -281,3 +282,50 @@ the files new or changed on a branch.
 - *Runtime setup*: uv and Deno come from their GitHub releases (SHA-256 checked);
   uv installs Python 3.13 into the extension's folder (`UV_PYTHON_INSTALL_DIR`)
   and the packages pinned in `requirements.txt`.
+
+---
+
+# Rust cells (evcxr)
+
+Rust cells let a learner who profiles Python and ports a hot function to Rust
+try the Rust version in the notebook itself, as TypeScript runs on Deno's kernel.
+
+## The contract
+
+| | |
+|---|---|
+| Cell | `metadata.polyglot.lang = "rust"`. `Lang` and `KernelLang` gain `"rust"`; `kernelOf("rust")` is `"rust"` (only SQL borrows another kernel). A plain evcxr notebook (kernelspec `rust`) opens with Rust cells. |
+| Kernel | `evcxr_jupyter` **0.22.0** (0.23.0 was too new to adopt). Our own spec `polyglot-tutor-rust` ("Rust (Polyglot Tutor)", language `rust`, `interrupt_mode: message` as evcxr's own spec) in the private `JUPYTER_PATH`, like Deno's, so no `evcxr_jupyter --install`. |
+| Finding it | `evcxr` runtime option: CLI `--evcxr` / `$POLYGLOT_EVCXR` / `$EVCXR_BIN`, server `$EVCXR_BIN`, VS Code `polyglotTutor.evcxrPath`; default `~/.cargo/bin/evcxr_jupyter` (`$CARGO_HOME/bin`), then PATH. `checkEvcxr()` runs `--help` (there is no `--version`) and checks that cargo and rustc run. Missing: `RuntimeUnavailableError("rust")`, whose message has the install command (`cargo install evcxr_jupyter --locked --version 0.22.0`, after rustup). |
+| State | evcxr keeps variables, functions and types across cells, as Python does. |
+
+## Decisions
+
+| Question | Decision and why |
+|---|---|
+| Working directory | Jupyter starts the Rust kernel in `<stateDir>/nb/<id>-rust`, a link to the **notebook's own folder** (not the `deno.json` folder Deno needs), and the prelude also calls `std::env::set_current_dir`. Both matter: evcxr runs cells in a child process that it kills on an interrupt and restarts, and the new child starts in the kernel's folder, not where the prelude moved the old one. |
+| Prelude | Rust code with **std only** (no `:dep`): chdir, a panic hook, and `share`/`get`. A `:dep` would download and compile serde_json on every kernel start (about 10 s here, and it needs the network). The prelude costs one compile instead, and runs again after a restart and after an interrupt. |
+| Shared values | `share(name, json: impl AsRef<str>)` and `get(name) -> String` speak **JSON text** over the hub, with a tiny HTTP/1.1 client on `TcpStream`. Tables arrive as arrays of row objects (the hub converts Arrow, as for TypeScript); an array of objects shared from Rust becomes a table that Python gets as a DataFrame and SQL can query. Typed values are the learner's choice: `:dep serde_json` and parse. No `persist` from Rust (Python or TypeScript can persist a table Rust shared). Failures **panic**, so they fail the cell like a Python exception, rather than returning a `Result` (evcxr reports a `?` error as stderr text and a successful run, which a CLI run would count as passing). |
+| Panics | evcxr reports a panic as stderr text and the run as `ok`. The prelude's panic hook prints a marker and the message (`{:?}`, one line); the Rust `Kernel` turns that line into an `error` output (`ename: "panic"`) and fails the run. That also hides evcxr's backtrace of generated code. Known gap: a `?` on an error in user code is still stderr + success. |
+| Type checking | **None before running.** TypeScript is checked first because Deno runs ill-typed code; rustc refuses to, so evcxr's compile error, shown as the cell's error output (with rustc's code, e.g. E0308, and the span), is the check. A pre-run check would need rust-analyzer on evcxr's generated crate: a large dependency for the same message a second earlier. The CLI therefore has no Rust type-check step; a compile error fails the cell. |
+| Interrupt | `interrupt_mode: message`: evcxr kills its child process. The cell stops at once, but **its variables are lost**; functions and types stay (evcxr recompiles them). The kernel queues the prelude again behind the interrupted cell. The tooltip says so. |
+| Restart | A fresh evcxr; the prelude runs again. Restart & run all restarts every kernel. |
+| Compile time | Measured on a 4-core Linux box: the kernel is ready about 3.5 s after it starts (evcxr start + the prelude's compile), the first user cell takes about 2 s, later cells 0.15 to 0.8 s, and a first `:dep serde_json` about 10 s. While the prelude compiles, the kernel shows "starting" in the status bars, whose tooltip explains the wait. |
+| `:dep` and the network | evcxr's `:dep crate = "1"` downloads from crates.io and compiles once per kernel (cargo's registry cache is reused). Offline, only std and crates already cached work. Nothing in the prelude needs the network. |
+| Platforms and CI | evcxr builds on Linux, macOS and Windows, but `cargo install` takes minutes (about 7 with 2 jobs here) and needs rustup. CI installs it on the Ubuntu job only, cached by version; macOS and Windows runs skip the Rust tests (each says why). The VS Code "Set Up Runtimes" doesn't install it, for the same reason; it reports Rust as optional. |
+| Editors | The cell language id is `rust`: Monaco's built-in Rust tokenizer in the web app, VS Code's built-in Rust grammar in the extension (no rust-analyzer: completions would need the generated crate). `R` in command mode makes a Rust cell in both. ```` ```rust ```` blocks in answers are highlighted and insertable. |
+| Status bars | The Rust kernel appears only for notebooks with Rust cells (or once it ran), so Python/TypeScript users see no "Rust off". |
+| `kernelOf()` | `rust → rust`, `typescript → typescript`, everything else (Python, SQL) → `python`. |
+
+## Tests
+
+Core: the spec writer, `checkEvcxr` (missing, not evcxr, the real one), the
+ipynb round-trip of Rust cells, the prelude's literals and panic parsing, and
+`rust-kernel.test.ts`, which starts the real kernel through a `NotebookSession`
+(state across cells and the start folder, compile error, panic, share/get with
+Python, interrupt, restart). CLI: the example
+`examples/python-and-rust.ipynb` and a notebook of failing, timing-out and
+`--env` Rust cells. Web e2e: a `rust` section (kernel, `+ Rust`, Monaco
+tokens, `R`, status bar, saved metadata). VS Code: running Rust cells and the
+Rust command. All of them skip, saying why, without evcxr.
+

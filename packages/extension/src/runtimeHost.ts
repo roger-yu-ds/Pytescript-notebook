@@ -4,7 +4,7 @@
 import * as vscode from "vscode";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { Emitter, Runtime, defaultDeno, venvPython, type KernelLang, type KernelState, type NotebookSession, type SharedItem } from "@polyglot-tutor/core";
+import { Emitter, Runtime, defaultDeno, defaultEvcxr, venvPython, type KernelLang, type KernelState, type NotebookSession, type SharedItem } from "@polyglot-tutor/core";
 import { runtimeSettings } from "./config.ts";
 
 /** Where "Set Up Runtimes" installs things (inside the extension's global storage). */
@@ -21,20 +21,25 @@ export function managedPaths(storage: vscode.Uri) {
 export interface ResolvedRuntimes {
   python?: string;
   deno?: string;
+  evcxr?: string;
   pythonSource: "setting" | "managed" | "none";
   denoSource: "setting" | "managed" | "default" | "none";
+  /** Rust is never installed by the extension (it needs rustup and a long cargo build). */
+  evcxrSource: "setting" | "default" | "none";
 }
 
-/** Settings first, then the managed install, then (Deno only) the default install location. */
+/** Settings first, then the managed install, then (Deno and Rust) the default install location. */
 export function resolveRuntimes(storage: vscode.Uri): ResolvedRuntimes {
   const s = runtimeSettings();
   const managed = managedPaths(storage);
-  const r: ResolvedRuntimes = { pythonSource: "none", denoSource: "none" };
+  const r: ResolvedRuntimes = { pythonSource: "none", denoSource: "none", evcxrSource: "none" };
   if (s.python) Object.assign(r, { python: s.python, pythonSource: "setting" });
   else if (existsSync(managed.python)) Object.assign(r, { python: managed.python, pythonSource: "managed" });
   if (s.deno) Object.assign(r, { deno: s.deno, denoSource: "setting" });
   else if (existsSync(managed.deno)) Object.assign(r, { deno: managed.deno, denoSource: "managed" });
   else if (existsSync(defaultDeno())) Object.assign(r, { deno: defaultDeno(), denoSource: "default" });
+  if (s.evcxr) Object.assign(r, { evcxr: s.evcxr, evcxrSource: "setting" });
+  else if (existsSync(defaultEvcxr())) Object.assign(r, { evcxr: defaultEvcxr(), evcxrSource: "default" });
   return r;
 }
 
@@ -63,8 +68,8 @@ export class RuntimeHost implements vscode.Disposable {
       this.resolved = resolveRuntimes(this.context.globalStorageUri);
       const stateDir = path.join(this.context.globalStorageUri.fsPath, "state");
       mkdirSync(stateDir, { recursive: true });
-      this.log.info(`runtimes: python=${this.resolved.python ?? "—"} (${this.resolved.pythonSource}), deno=${this.resolved.deno ?? "—"} (${this.resolved.denoSource})`);
-      this.runtime = new Runtime({ python: this.resolved.python, deno: this.resolved.deno, stateDir, log: (m, level) => (level === "info" ? this.log.info(m) : this.log.warn(m)) });
+      this.log.info(`runtimes: python=${this.resolved.python ?? "—"} (${this.resolved.pythonSource}), deno=${this.resolved.deno ?? "—"} (${this.resolved.denoSource}), evcxr=${this.resolved.evcxr ?? "—"} (${this.resolved.evcxrSource})`);
+      this.runtime = new Runtime({ python: this.resolved.python, deno: this.resolved.deno, evcxr: this.resolved.evcxr, stateDir, log: (m, level) => (level === "info" ? this.log.info(m) : this.log.warn(m)) });
     }
     return this.runtime;
   }

@@ -1,7 +1,7 @@
 {
   "name": "polyglot-tutor",
   "displayName": "Polyglot Tutor",
-  "description": "Notebooks for learning to code: Python, TypeScript (Deno) and SQL (DuckDB) cells, plus prompt cells where a Socratic AI tutor sees everything above them.",
+  "description": "Notebooks for learning to code: Python, TypeScript (Deno), SQL (DuckDB) and Rust (evcxr) cells, plus prompt cells where a Socratic AI tutor sees everything above them.",
   "version": "0.1.0",
   "publisher": "roger-yu-ds",
   "license": "MIT",
@@ -35,6 +35,7 @@
     "python",
     "sql",
     "duckdb",
+    "rust",
     "tutor",
     "claude",
     "learning",
@@ -129,6 +130,11 @@
         "category": "Polyglot Tutor"
       },
       {
+        "command": "polyglotTutor.cellToRust",
+        "title": "Change Cell to Rust",
+        "category": "Polyglot Tutor"
+      },
+      {
         "command": "polyglotTutor.cellToPrompt",
         "title": "Change Cell to Tutor Prompt",
         "category": "Polyglot Tutor"
@@ -208,6 +214,10 @@
         },
         {
           "command": "polyglotTutor.cellToPython",
+          "when": "notebookType == polyglot-tutor"
+        },
+        {
+          "command": "polyglotTutor.cellToRust",
           "when": "notebookType == polyglot-tutor"
         },
         {
@@ -409,6 +419,13 @@
           "markdownDescription": "Deno executable for TypeScript cells. Leave empty to use the one installed by **Polyglot Tutor: Set Up Runtimes**, or `~/.deno/bin/deno` if present.",
           "order": 21
         },
+        "polyglotTutor.evcxrPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "`evcxr_jupyter` executable for Rust cells. Leave empty to use `~/.cargo/bin/evcxr_jupyter` if present. Set Up Runtimes doesn't install it: install Rust from [rustup.rs](https://rustup.rs), then run `cargo install evcxr_jupyter --locked --version 0.22.0`.",
+          "order": 22
+        },
         "polyglotTutor.tintPromptCells": {
           "type": "boolean",
           "default": true,
@@ -589,6 +606,11 @@
       {
         "command": "polyglotTutor.cellToPython",
         "key": "y",
+        "when": "notebookEditorFocused && !inputFocus && notebookType == polyglot-tutor"
+      },
+      {
+        "command": "polyglotTutor.cellToRust",
+        "key": "r",
         "when": "notebookEditorFocused && !inputFocus && notebookType == polyglot-tutor"
       },
       {

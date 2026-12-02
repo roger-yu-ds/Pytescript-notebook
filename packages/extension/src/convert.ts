@@ -7,7 +7,7 @@
 // text/markdown copy for any other viewer).
 
 import * as vscode from "vscode";
-import { newCellId, type Cell, type Lang, type Output, type PromptMode, type PromptUsage } from "@polyglot-tutor/core/browser";
+import { LANGS, newCellId, type Cell, type Lang, type Output, type PromptMode, type PromptUsage } from "@polyglot-tutor/core/browser";
 
 export const NOTEBOOK_TYPE = "polyglot-tutor";
 export const PROMPT_LANG = "tutor-prompt";
@@ -15,7 +15,7 @@ export const ANSWER_MIME = "application/vnd.polyglot-tutor.answer+json";
 const ERROR_MIME = "application/vnd.code.notebook.error";
 const STDOUT_MIME = "application/vnd.code.notebook.stdout";
 const STDERR_MIME = "application/vnd.code.notebook.stderr";
-const CODE_LANGS: readonly Lang[] = ["python", "typescript", "sql"];
+const CODE_LANGS: readonly Lang[] = LANGS;
 
 /** What our answer renderer receives. */
 export interface Answer {

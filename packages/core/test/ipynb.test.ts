@@ -70,3 +70,36 @@ test("cells without ids get one", () => {
   const parsed = fromIpynb("x.ipynb", { cells: [{ cell_type: "markdown", source: "hi" }] });
   assert.match(parsed.cells[0].id, /^[a-z0-9]{8}$/);
 });
+
+test("Rust cells round-trip as metadata.polyglot.lang = \"rust\", and a plain evcxr notebook's cells are Rust", () => {
+  const rust: Notebook = {
+    name: "r.ipynb",
+    cells: [
+      { id: "py", type: "code", lang: "python", source: "x = 1", outputs: [], executionCount: 1 },
+      {
+        id: "rs",
+        type: "code",
+        lang: "rust",
+        source: "let v = vec![1, 2, 3];\nprintln!(\"{}\", v.len());",
+        outputs: [{ kind: "stream", name: "stdout", text: "3\n" }],
+        executionCount: 2,
+      },
+      { id: "bad", type: "code", lang: "rust", source: "let y: i32 = \"no\";", outputs: [{ kind: "error", ename: "Error", evalue: "mismatched types", traceback: ["[E0308] Error: mismatched types"] }], executionCount: 3 },
+    ],
+  };
+  const raw = JSON.parse(JSON.stringify(toIpynb(rust)));
+  assert.deepEqual(raw.cells[1].metadata, { polyglot: { lang: "rust" } });
+  const back = fromIpynb("r.ipynb", raw);
+  assert.deepEqual(back.cells, rust.cells);
+  assert.deepEqual(toIpynb(back), toIpynb(rust), "second save is identical");
+
+  const evcxr = {
+    nbformat: 4,
+    nbformat_minor: 5,
+    metadata: { kernelspec: { name: "rust", display_name: "Rust", language: "rust" } },
+    cells: [{ id: "e", cell_type: "code", metadata: {}, source: ["let a = 1;"], outputs: [], execution_count: null }],
+  };
+  assert.equal(fromIpynb("e.ipynb", evcxr).cells[0].lang, "rust");
+  const unknown = { cells: [{ id: "u", cell_type: "code", metadata: { polyglot: { lang: "cobol" } }, source: "x", outputs: [] }] };
+  assert.equal(fromIpynb("u.ipynb", unknown).cells[0].lang, "python", "an unknown language falls back to the notebook's default");
+});

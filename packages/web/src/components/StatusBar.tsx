@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { MODELS, describeEstimate, estimateContext, formatCountdown as fmt, staleFrom, toContextCells, type CacheInfo, type Settings, type Cell, type KernelLang as Lang, type KernelState, type SharedItem } from "@polyglot-tutor/core/browser";
+import { KERNEL_NOTES, MODELS, showsKernel, describeEstimate, estimateContext, formatCountdown as fmt, staleFrom, toContextCells, type CacheInfo, type Settings, type Cell, type KernelLang as Lang, type KernelState, type SharedItem } from "@polyglot-tutor/core/browser";
 
 interface Props {
   cells: Cell[];
@@ -15,7 +15,7 @@ interface Props {
 
 function Kernel({ label, lang, state, onInterrupt, onRestart }: { label: string; lang: Lang; state: KernelState } & Pick<Props, "onInterrupt" | "onRestart">) {
   return (
-    <span className={`kernel k-${state}`} title={`${label} kernel: ${state}`}>
+    <span className={`kernel k-${state} k-${lang}`} title={`${label} kernel: ${state}${KERNEL_NOTES[lang] ? `\n${KERNEL_NOTES[lang]}` : ""}`}>
       <span className="dot" /> {label}
       {state !== "off" && (
         <>
@@ -86,6 +86,7 @@ export function StatusBar(p: Props) {
     <footer className="statusbar">
       <Kernel label="Python" lang="python" state={p.kernels.python} onInterrupt={p.onInterrupt} onRestart={p.onRestart} />
       <Kernel label="TypeScript" lang="typescript" state={p.kernels.typescript} onInterrupt={p.onInterrupt} onRestart={p.onRestart} />
+      {showsKernel("rust", p.kernels.rust, p.cells) && <Kernel label="Rust" lang="rust" state={p.kernels.rust} onInterrupt={p.onInterrupt} onRestart={p.onRestart} />}
       {p.shared.length > 0 && (
         <span
           className="shared"

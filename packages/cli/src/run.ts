@@ -11,7 +11,9 @@ import {
   Runtime,
   RuntimeUnavailableError,
   checkDeno,
+  checkEvcxr,
   defaultDeno,
+  defaultEvcxr,
   defaultLibDir,
   denoTypes,
   formatDiagnostic,
@@ -67,6 +69,7 @@ export interface RunReport {
   mode: string;
   python?: string;
   deno?: string;
+  evcxr?: string;
   notebooks: NotebookReport[];
 }
 
@@ -85,6 +88,13 @@ export function findPython(explicit: string | undefined, cwd: string, env = proc
 export async function findDeno(explicit: string | undefined, env = process.env): Promise<string | undefined> {
   const candidates = [explicit, env.POLYGLOT_DENO, env.DENO_BIN, defaultDeno(), "deno"].filter((c): c is string => !!c);
   for (const c of candidates) if (await checkDeno(c)) return c;
+  return undefined;
+}
+
+/** `--evcxr`, then $POLYGLOT_EVCXR, $EVCXR_BIN, cargo's bin dir, then `evcxr_jupyter` on PATH. Only probed when a notebook has Rust cells. */
+export async function findEvcxr(explicit: string | undefined, env = process.env): Promise<string | undefined> {
+  const candidates = [explicit, env.POLYGLOT_EVCXR, env.EVCXR_BIN, defaultEvcxr(env), "evcxr_jupyter"].filter((c): c is string => !!c);
+  for (const c of candidates) if ((await checkEvcxr(c)).ok) return c;
   return undefined;
 }
 
@@ -148,23 +158,38 @@ function outputText(o: Output): string {
   }
 }
 
+const RUNTIME_FLAG = {
+  python: "Pass --python or set POLYGLOT_PYTHON.",
+  typescript: "Pass --deno or set POLYGLOT_DENO.",
+  rust: "Pass --evcxr or set POLYGLOT_EVCXR.",
+} as const;
+
 const indent = (text: string, by = "    ") => text.replace(/^(?=.)/gm, by);
 
 export async function runNotebooks(opts: RunOptions, io: Io, cwd = process.cwd()): Promise<RunReport> {
   const python = findPython(opts.python, cwd);
   const deno = await findDeno(opts.deno);
+  const usesRust = opts.notebooks.some((f) => {
+    try {
+      return fromIpynb(path.basename(f), JSON.parse(readFileSync(f, "utf8"))).cells.some((c) => c.type === "code" && c.lang === "rust");
+    } catch {
+      return false; // reported when the notebook runs
+    }
+  });
+  const evcxr = usesRust ? await findEvcxr(opts.evcxr) : undefined;
   const say = (text: string) => !opts.json && io.stdout(text);
   const stateDir = mkdtempSync(path.join(os.tmpdir(), "polyglot-tutor-run-"));
   const runtime = new Runtime({
     python,
     deno,
+    evcxr,
     stateDir,
     env: { ...opts.env, POLYGLOT_TUTOR_MODE: opts.mode },
     log: (m, level) => level !== "info" && io.stderr(`${m}\n`),
   });
   let denoLib: Promise<string | undefined> | undefined;
   const denoTypesText = () => (denoLib ??= deno ? denoTypes(deno).catch(() => undefined) : Promise.resolve(undefined));
-  const report: RunReport = { ok: true, mode: opts.mode, python, deno, notebooks: [] };
+  const report: RunReport = { ok: true, mode: opts.mode, python, deno, evcxr, notebooks: [] };
   try {
     for (const file of opts.notebooks) {
       const rel = path.relative(cwd, file) || file;
@@ -236,7 +261,7 @@ export async function runNotebooks(opts: RunOptions, io: Io, cwd = process.cwd()
           }
         } catch (e) {
           cr.status = "error";
-          const message = e instanceof RuntimeUnavailableError ? `${e.message} Pass --${e.lang === "python" ? "python" : "deno"} or set ${e.lang === "python" ? "POLYGLOT_PYTHON" : "POLYGLOT_DENO"}.` : (e as Error).message;
+          const message = e instanceof RuntimeUnavailableError ? `${e.message} ${RUNTIME_FLAG[e.lang]}` : (e as Error).message;
           cr.outputs.push({ kind: "error", ename: "KernelError", evalue: message, traceback: [] });
           say(`  ✗ cell ${cr.index}: ${message}\n`);
         } finally {

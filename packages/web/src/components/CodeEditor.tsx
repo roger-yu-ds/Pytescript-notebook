@@ -12,7 +12,7 @@ export interface EditorKeys {
 
 interface Props {
   id: string;
-  language: "typescript" | "python" | "sql" | "markdown";
+  language: "typescript" | "python" | "sql" | "rust" | "markdown";
   value: string;
   onChange: (v: string) => void;
   focused: boolean;
@@ -104,7 +104,7 @@ export function CodeEditor({ id, language, value, onChange, focused, keys, place
           padding: { top: 6, bottom: 6 },
           automaticLayout: true,
           fixedOverflowWidgets: true,
-          tabSize: language === "python" ? 4 : 2,
+          tabSize: language === "python" || language === "rust" ? 4 : 2,
           quickSuggestions: language !== "markdown",
         }}
       />

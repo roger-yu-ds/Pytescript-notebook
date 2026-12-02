@@ -1,4 +1,4 @@
-// Locating and checking the Python and Deno runtimes the kernels run on.
+// Locating and checking the Python, Deno and Rust (evcxr) runtimes the kernels run on.
 
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -71,4 +71,61 @@ export function writeDenoKernelSpec(jupyterDir: string, deno: string): void {
 export async function denoTypes(deno: string): Promise<string> {
   const { stdout } = await run(deno, ["types"], { maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   return stdout.replace(/^\/\/\/ <reference (no-default-lib|lib)=.*$/gm, "");
+}
+
+/** Where `cargo install evcxr_jupyter` puts the Rust kernel (rustup's ~/.cargo/bin, or $CARGO_HOME/bin). */
+export const defaultEvcxr = (env = process.env) =>
+  path.join(env.CARGO_HOME || path.join(os.homedir(), ".cargo"), "bin", isWindows ? "evcxr_jupyter.exe" : "evcxr_jupyter");
+
+/** The evcxr_jupyter release we test against and tell people to install. */
+export const EVCXR_VERSION = "0.22.0";
+
+/** How to get the Rust kernel, for error messages and docs. */
+export const EVCXR_INSTALL_HELP = `Rust cells run on evcxr_jupyter. Install Rust from https://rustup.rs, then run \`cargo install evcxr_jupyter --locked --version ${EVCXR_VERSION}\` (it builds for a few minutes).`;
+
+export interface EvcxrCheck {
+  ok: boolean;
+  /** `rustc --version`, from the toolchain evcxr compiles cells with. */
+  rustc?: string;
+  error?: string;
+}
+
+/**
+ * Can this evcxr_jupyter run Rust cells? It has no --version flag, so `--help`
+ * proves it starts; evcxr compiles every cell with cargo and rustc, so they
+ * must run too (looked up next to evcxr first, as the kernel's PATH has them).
+ */
+export async function checkEvcxr(evcxr: string): Promise<EvcxrCheck> {
+  try {
+    const { stdout } = await run(evcxr, ["--help"], { timeout: 30_000, windowsHide: true });
+    if (!/--install/.test(stdout)) return { ok: false, error: `${evcxr} doesn't look like evcxr_jupyter` };
+  } catch (e) {
+    return { ok: false, error: `${evcxr} doesn't run: ${(e as Error).message.split("\n")[0]}` };
+  }
+  const env = { ...process.env, PATH: prependPath([path.dirname(evcxr)]) };
+  try {
+    const { stdout } = await run("rustc", ["--version"], { timeout: 30_000, windowsHide: true, env });
+    await run("cargo", ["--version"], { timeout: 30_000, windowsHide: true, env });
+    return { ok: true, rustc: stdout.trim() };
+  } catch (e) {
+    return { ok: false, error: `evcxr is installed, but Rust's cargo and rustc don't run (install Rust from https://rustup.rs): ${(e as Error).message.split("\n")[0]}` };
+  }
+}
+
+/** PATH with `dirs` in front (a Rust kernel needs cargo and rustc, which rustup puts next to evcxr_jupyter). */
+export const prependPath = (dirs: string[], base = process.env.PATH) => [...dirs.filter((d) => path.isAbsolute(d)), base].filter(Boolean).join(path.delimiter);
+
+/** Name of the kernel spec we write for evcxr (kept apart from a global `evcxr_jupyter --install`, which is "rust"). */
+export const RUST_KERNEL = "polyglot-tutor-rust";
+
+/**
+ * Write a Jupyter kernel spec for evcxr_jupyter into `<jupyterDir>/kernels/`,
+ * so no global `evcxr_jupyter --install` is needed. evcxr interrupts by message
+ * (it kills the process running the cell, so the cell's variables are lost).
+ */
+export function writeEvcxrKernelSpec(jupyterDir: string, evcxr: string): void {
+  const dir = path.join(jupyterDir, "kernels", RUST_KERNEL);
+  mkdirSync(dir, { recursive: true });
+  const spec = { argv: [evcxr, "--control_file", "{connection_file}"], display_name: "Rust (Polyglot Tutor)", language: "rust", interrupt_mode: "message" };
+  writeFileSync(path.join(dir, "kernel.json"), JSON.stringify(spec, null, 2));
 }
