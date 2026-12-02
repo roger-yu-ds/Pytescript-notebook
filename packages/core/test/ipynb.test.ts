@@ -103,3 +103,25 @@ test("Rust cells round-trip as metadata.polyglot.lang = \"rust\", and a plain ev
   const unknown = { cells: [{ id: "u", cell_type: "code", metadata: { polyglot: { lang: "cobol" } }, source: "x", outputs: [] }] };
   assert.equal(fromIpynb("u.ipynb", unknown).cells[0].lang, "python", "an unknown language falls back to the notebook's default");
 });
+
+test("Go cells round-trip as metadata.polyglot.lang = \"go\", and a plain GoNB notebook's cells are Go", () => {
+  const go: Notebook = {
+    name: "g.ipynb",
+    cells: [
+      { id: "decl", type: "code", lang: "go", source: "func add(a, b int) int { return a + b }", outputs: [], executionCount: 1 },
+      { id: "main", type: "code", lang: "go", source: "%%\nfmt.Println(add(1, 2))", outputs: [{ kind: "stream", name: "stdout", text: "3\n" }], executionCount: 2 },
+      { id: "bad", type: "code", lang: "go", source: "%%\npanic(\"boom\")", outputs: [{ kind: "error", ename: "panic", evalue: "boom", traceback: ["panic: boom"] }], executionCount: 3 },
+    ],
+  };
+  const raw = JSON.parse(JSON.stringify(toIpynb(go)));
+  assert.deepEqual(raw.cells[1].metadata, { polyglot: { lang: "go" } });
+  const back = fromIpynb("g.ipynb", raw);
+  assert.deepEqual(back.cells, go.cells);
+  const gonb = {
+    nbformat: 4,
+    nbformat_minor: 5,
+    metadata: { kernelspec: { name: "gonb", display_name: "Go (gonb)", language: "go" } },
+    cells: [{ id: "e", cell_type: "code", metadata: {}, source: ["%%\n", "fmt.Println(1)"], outputs: [], execution_count: null }],
+  };
+  assert.equal(fromIpynb("e.ipynb", gonb).cells[0].lang, "go");
+});

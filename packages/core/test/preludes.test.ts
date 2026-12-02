@@ -4,8 +4,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { setupWarning, splitRustPanics, unquoteRust } from "../src/jupyter.ts";
-import { RUST_PANIC_MARKER, denoPrelude, pythonPrelude, rustLit, rustPrelude, sqlToPython } from "../src/preludes.ts";
+import { goError, setupWarning, splitRustPanics, unquoteRust } from "../src/jupyter.ts";
+import { RUST_PANIC_MARKER, denoPrelude, gonbArg, goPrelude, pythonPrelude, rustLit, rustPrelude, sqlToPython } from "../src/preludes.ts";
 
 test("SQL cells are base64-wrapped (UTF-8 safe) and honour -- as:", () => {
   const code = sqlToPython("-- as: totals\nselect 'café' as x");
@@ -76,4 +76,43 @@ test("a failed prelude explains itself, naming a missing package", () => {
   assert.match(other, /typescript kernel: TypeError: boom/);
   assert.match(other, /See the Polyglot Tutor log/);
   assert.doesNotMatch(other, /SQL cells/);
+});
+
+test("the Go prelude moves to the notebook's folder first, then declares share/get with aliased std imports", () => {
+  const go = goPrelude({ hubUrl: "http://127.0.0.1:1/api/shared/ns", token: "tok", dataDir: "/d/.data/nb", cwd: '/my "nb" dir\\x' });
+  assert.ok(go.startsWith('%cd "/my \\"nb\\" dir\\\\x"\n'), "GoNB runs %cd before the Go code, so a compile failure still leaves the kernel in the folder");
+  assert.match(go, /const _pnHub = "http:\/\/127\.0\.0\.1:1\/api\/shared\/ns"/);
+  assert.match(go, /const _pnToken = "tok"/);
+  assert.match(go, /func share\(name string, value any\)/);
+  assert.match(go, /func get\[T any\]\(name string\) T/);
+  assert.match(go, /\?from=go/);
+  for (const line of go.split("\n").filter((l) => /^\t_pn\w+ "/.test(l))) assert.match(line, /^\t_pn\w+ "[a-z/]+"$/, "std-only imports, each aliased");
+  assert.doesNotMatch(go, /github\.com/, "std only: nothing to download");
+  assert.equal(gonbArg("C:\\Users\\a b"), '"C:\\\\Users\\\\a b"');
+});
+
+test("GoNB errors: compile errors keep the cell's lines, panics their message, anything else as it is", () => {
+  const compile = goError(
+    "ERROR",
+    "# gonb_1234abcd\n./main.go:16:5: declared and not used: s\n./main.go:16:16: cannot use 3 (untyped int constant) as string value in variable declaration\n",
+    ["# gonb_1234abcd", "Cell[5]: Line 2\n\nfunc main() {\n\tflag.Parse()\nvar s string = 3\n    ^\n\n}\n\ndeclared and not used: s", "Cell[5]: Line 2\n\nfunc main() {\n\tflag.Parse()\nvar s string = 3\n               ^\n\n}\n\ncannot use 3 (untyped int constant) as string value in variable declaration", ""],
+  );
+  assert.deepEqual(compile, {
+    kind: "error",
+    ename: "compile error",
+    evalue: "cell [5], line 2: declared and not used: s\ncell [5], line 2: cannot use 3 (untyped int constant) as string value in variable declaration",
+    traceback: ["cell [5], line 2: declared and not used: s", "cell [5], line 2: cannot use 3 (untyped int constant) as string value in variable declaration"],
+  });
+  const unmapped = goError("ERROR", "# gonb_1234abcd\n./other.go:3:1: syntax error\n", ["# gonb_1234abcd", ""]);
+  assert.deepEqual(unmapped.traceback, ["./other.go:3:1: syntax error"]);
+  const panic = goError("ERROR", "exit status 2", ["exit status 2"], "about to fail\npanic: boom\nline two\n\ngoroutine 1 [running]:\nmain.main()\n");
+  assert.deepEqual(panic, { kind: "error", ename: "panic", evalue: "boom\nline two", traceback: ["panic: boom\nline two"] });
+  assert.deepEqual(goError("ERROR", "exit status 3", ["exit status 3"], "err text\n"), { kind: "error", ename: "Error", evalue: "exit status 3", traceback: ["exit status 3"] });
+  assert.deepEqual(goError("ERROR", "signal: interrupt", []), { kind: "error", ename: "Error", evalue: "signal: interrupt", traceback: ["signal: interrupt"] });
+});
+
+test("a failed Go prelude explains itself like the others", () => {
+  const w = setupWarning("go", "Error: `%cd \"/gone\"` failed: chdir /gone: no such file or directory");
+  assert.match(w, /couldn't finish setting up the go kernel/);
+  assert.match(w, /share\(\)\/get\(\) won't work/);
 });

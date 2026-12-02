@@ -20,9 +20,9 @@ export class TutorController implements vscode.Disposable {
     private log?: vscode.LogOutputChannel,
   ) {
     this.controller = vscode.notebooks.createNotebookController("polyglot-tutor-kernel", NOTEBOOK_TYPE, "Polyglot Tutor");
-    this.controller.supportedLanguages = ["python", "typescript", "sql", "rust", PROMPT_LANG];
+    this.controller.supportedLanguages = ["python", "typescript", "sql", "rust", "go", PROMPT_LANG];
     this.controller.supportsExecutionOrder = true;
-    this.controller.description = "Python · TypeScript (Deno) · SQL (DuckDB) · Rust (evcxr) · Tutor";
+    this.controller.description = "Python · TypeScript (Deno) · SQL (DuckDB) · Rust (evcxr) · Go (GoNB) · Tutor";
     this.controller.executeHandler = (cells, nb) => this.execute(cells, nb);
     this.controller.interruptHandler = (nb) => this.interrupt(nb);
   }
@@ -88,9 +88,9 @@ export class TutorController implements vscode.Disposable {
   }
 
   private runtimeHelp(e: RuntimeUnavailableError): string {
-    const what = { python: "Python (with Jupyter, pandas and DuckDB)", typescript: "Deno", rust: "evcxr_jupyter" }[e.lang];
-    const setting = { python: "polyglotTutor.pythonPath", typescript: "polyglotTutor.denoPath", rust: "polyglotTutor.evcxrPath" }[e.lang];
-    const cells = { python: "Python and SQL", typescript: "TypeScript", rust: "Rust" }[e.lang];
+    const what = { python: "Python (with Jupyter, pandas and DuckDB)", typescript: "Deno", rust: "evcxr_jupyter", go: "GoNB" }[e.lang];
+    const setting = { python: "polyglotTutor.pythonPath", typescript: "polyglotTutor.denoPath", rust: "polyglotTutor.evcxrPath", go: "polyglotTutor.gonbPath" }[e.lang];
+    const cells = { python: "Python and SQL", typescript: "TypeScript", rust: "Rust", go: "Go" }[e.lang];
     if (!this.warnedRuntime.has(e.lang)) {
       this.warnedRuntime.add(e.lang);
       void vscode.window
@@ -102,6 +102,8 @@ export class TutorController implements vscode.Disposable {
     }
     // Rust isn't installed by Set Up Runtimes (it needs rustup and a cargo build), so say how.
     if (e.lang === "rust") return `${e.message} Then reload the window, or set ${setting}.`;
+    // Set Up Runtimes builds GoNB, but only with a Go that is already installed.
+    if (e.lang === "go") return `${e.message} With Go installed, "Polyglot Tutor: Set Up Runtimes" builds GoNB for you; or set ${setting}.`;
     return `${what} isn't set up. Run "Polyglot Tutor: Set Up Runtimes" from the Command Palette, or set ${setting}.`;
   }
 

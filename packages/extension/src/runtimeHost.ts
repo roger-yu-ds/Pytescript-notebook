@@ -4,8 +4,9 @@
 import * as vscode from "vscode";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { Emitter, Runtime, defaultDeno, defaultEvcxr, venvPython, type KernelLang, type KernelState, type NotebookSession, type SharedItem } from "@polyglot-tutor/core";
+import { Emitter, Runtime, defaultDeno, defaultEvcxr, defaultGonb, venvPython, type KernelLang, type KernelState, type NotebookSession, type SharedItem } from "@polyglot-tutor/core";
 import { runtimeSettings } from "./config.ts";
+import { managedGoBin } from "./installers.ts";
 
 /** Where "Set Up Runtimes" installs things (inside the extension's global storage). */
 export function managedPaths(storage: vscode.Uri) {
@@ -15,6 +16,7 @@ export function managedPaths(storage: vscode.Uri) {
     venv: path.join(root, "venv"),
     python: venvPython(path.join(root, "venv")),
     deno: path.join(root, "deno", process.platform === "win32" ? "deno.exe" : "deno"),
+    gonb: path.join(managedGoBin(root), process.platform === "win32" ? "gonb.exe" : "gonb"),
   };
 }
 
@@ -22,17 +24,20 @@ export interface ResolvedRuntimes {
   python?: string;
   deno?: string;
   evcxr?: string;
+  gonb?: string;
   pythonSource: "setting" | "managed" | "none";
   denoSource: "setting" | "managed" | "default" | "none";
   /** Rust is never installed by the extension (it needs rustup and a long cargo build). */
   evcxrSource: "setting" | "default" | "none";
+  /** GoNB is built by Set Up Runtimes with the user's own Go (Go itself is never installed by the extension). */
+  gonbSource: "setting" | "managed" | "default" | "none";
 }
 
-/** Settings first, then the managed install, then (Deno and Rust) the default install location. */
+/** Settings first, then the managed install, then (Deno, Rust and Go) the default install location. */
 export function resolveRuntimes(storage: vscode.Uri): ResolvedRuntimes {
   const s = runtimeSettings();
   const managed = managedPaths(storage);
-  const r: ResolvedRuntimes = { pythonSource: "none", denoSource: "none", evcxrSource: "none" };
+  const r: ResolvedRuntimes = { pythonSource: "none", denoSource: "none", evcxrSource: "none", gonbSource: "none" };
   if (s.python) Object.assign(r, { python: s.python, pythonSource: "setting" });
   else if (existsSync(managed.python)) Object.assign(r, { python: managed.python, pythonSource: "managed" });
   if (s.deno) Object.assign(r, { deno: s.deno, denoSource: "setting" });
@@ -40,6 +45,9 @@ export function resolveRuntimes(storage: vscode.Uri): ResolvedRuntimes {
   else if (existsSync(defaultDeno())) Object.assign(r, { deno: defaultDeno(), denoSource: "default" });
   if (s.evcxr) Object.assign(r, { evcxr: s.evcxr, evcxrSource: "setting" });
   else if (existsSync(defaultEvcxr())) Object.assign(r, { evcxr: defaultEvcxr(), evcxrSource: "default" });
+  if (s.gonb) Object.assign(r, { gonb: s.gonb, gonbSource: "setting" });
+  else if (existsSync(managed.gonb)) Object.assign(r, { gonb: managed.gonb, gonbSource: "managed" });
+  else if (existsSync(defaultGonb())) Object.assign(r, { gonb: defaultGonb(), gonbSource: "default" });
   return r;
 }
 
@@ -68,8 +76,8 @@ export class RuntimeHost implements vscode.Disposable {
       this.resolved = resolveRuntimes(this.context.globalStorageUri);
       const stateDir = path.join(this.context.globalStorageUri.fsPath, "state");
       mkdirSync(stateDir, { recursive: true });
-      this.log.info(`runtimes: python=${this.resolved.python ?? "—"} (${this.resolved.pythonSource}), deno=${this.resolved.deno ?? "—"} (${this.resolved.denoSource}), evcxr=${this.resolved.evcxr ?? "—"} (${this.resolved.evcxrSource})`);
-      this.runtime = new Runtime({ python: this.resolved.python, deno: this.resolved.deno, evcxr: this.resolved.evcxr, stateDir, log: (m, level) => (level === "info" ? this.log.info(m) : this.log.warn(m)) });
+      this.log.info(`runtimes: python=${this.resolved.python ?? "—"} (${this.resolved.pythonSource}), deno=${this.resolved.deno ?? "—"} (${this.resolved.denoSource}), evcxr=${this.resolved.evcxr ?? "—"} (${this.resolved.evcxrSource}), gonb=${this.resolved.gonb ?? "—"} (${this.resolved.gonbSource})`);
+      this.runtime = new Runtime({ python: this.resolved.python, deno: this.resolved.deno, evcxr: this.resolved.evcxr, gonb: this.resolved.gonb, stateDir, log: (m, level) => (level === "info" ? this.log.info(m) : this.log.warn(m)) });
     }
     return this.runtime;
   }

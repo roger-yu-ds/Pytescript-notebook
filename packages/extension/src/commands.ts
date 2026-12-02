@@ -108,6 +108,7 @@ export function registerCommands(d: CommandDeps): vscode.Disposable[] {
 
     reg("cellToTypeScript", (arg?: unknown) => setCellLanguage("typescript", arg)),
     reg("cellToRust", (arg?: unknown) => setCellLanguage("rust", arg)),
+    reg("cellToGo", (arg?: unknown) => setCellLanguage("go", arg)),
     reg("cellToPython", (arg?: unknown) => setCellLanguage("python", arg)),
     reg("cellToPrompt", (arg?: unknown) => setCellLanguage(PROMPT_LANG, arg)),
 

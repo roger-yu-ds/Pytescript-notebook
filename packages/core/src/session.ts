@@ -1,7 +1,7 @@
 // Kernels and shared values for open notebooks.
 //
 // A Runtime owns one Jupyter server, one share/get hub and one SharedStore.
-// Each notebook file gets a NotebookSession with its own Python, Deno and Rust
+// Each notebook file gets a NotebookSession with its own Python, Deno, Rust and Go
 // kernels (started lazily), its own hub namespace, and its own Delta folder:
 // <notebook dir>/.data/<notebook name>/.
 //
@@ -11,10 +11,11 @@
 // Jupyter only starts kernels inside its root dir, so each session links
 // <stateDir>/nb/<session id> to that folder and starts its kernels at that path.
 // (On Windows, Deno looks for the config above the link itself, not above its
-// target, so the link has to point at the config's folder.) The Rust kernel has
-// no config to find, so it gets its own link, <id>-rust, to the notebook's folder
-// itself: evcxr runs cells in a child process it restarts after a panic or an
-// interrupt, and a restarted child starts in the kernel's folder again.
+// target, so the link has to point at the config's folder.) The Rust and Go
+// kernels have no config to find, so each gets its own link, <id>-rust and
+// <id>-go, to the notebook's folder itself: evcxr runs cells in a child process
+// it restarts after a panic or an interrupt, and a restarted child starts in the
+// kernel's folder again; GoNB runs every cell as a new program in its folder.
 
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
@@ -23,8 +24,19 @@ import path from "node:path";
 import { Emitter } from "./events.ts";
 import { Hub, type HubNamespace } from "./hub.ts";
 import { JupyterServer, consoleLogger, type Kernel, type Logger } from "./jupyter.ts";
-import { denoPrelude, pythonPrelude, rustPrelude, sqlToPython, type PreludeOptions } from "./preludes.ts";
-import { DENO_KERNEL, EVCXR_INSTALL_HELP, RUST_KERNEL, writeDenoKernelSpec, writeEvcxrKernelSpec } from "./runtimes.ts";
+import { denoPrelude, goPrelude, pythonPrelude, rustPrelude, sqlToPython, type PreludeOptions } from "./preludes.ts";
+import {
+  DENO_KERNEL,
+  EVCXR_INSTALL_HELP,
+  GONB_INSTALL_HELP,
+  GO_KERNEL,
+  GO_MIN_VERSION,
+  RUST_KERNEL,
+  findGoBin,
+  writeDenoKernelSpec,
+  writeEvcxrKernelSpec,
+  writeGonbKernelSpec,
+} from "./runtimes.ts";
 import { SharedStore } from "./shared-store.ts";
 import { kernelOf, kernelsOff, type KernelLang, type KernelState, type Lang, type Output, type SharedItem } from "./types.ts";
 
@@ -35,6 +47,8 @@ export interface RuntimeOptions {
   deno?: string;
   /** evcxr_jupyter executable (cargo and rustc must be next to it or on PATH). Without it, Rust cells can't run. */
   evcxr?: string;
+  /** GoNB executable (go must be installed, goimports next to GoNB or on PATH). Without it, Go cells can't run. */
+  gonb?: string;
   /** A private folder for the Jupyter server root and our kernel spec. */
   stateDir: string;
   /** Extra environment variables for the kernels (e.g. POLYGLOT_TUTOR_MODE). */
@@ -88,12 +102,16 @@ const UNAVAILABLE: Record<KernelLang, string> = {
   python: "Python isn't set up for Polyglot Tutor.",
   typescript: "Deno isn't set up for Polyglot Tutor.",
   rust: `Rust (evcxr_jupyter) isn't set up for Polyglot Tutor. ${EVCXR_INSTALL_HELP}`,
+  go: `Go (GoNB) isn't set up for Polyglot Tutor. ${GONB_INSTALL_HELP}`,
 };
 
 /** Thrown when a cell's language has no runtime configured. */
 export class RuntimeUnavailableError extends Error {
-  constructor(readonly lang: KernelLang) {
-    super(UNAVAILABLE[lang]);
+  constructor(
+    readonly lang: KernelLang,
+    message = UNAVAILABLE[lang],
+  ) {
+    super(message);
     this.name = "RuntimeUnavailableError";
   }
 }
@@ -124,8 +142,12 @@ export class Runtime {
       const jupyterPath = path.join(this.opts.stateDir, "jupyter");
       if (this.opts.deno) writeDenoKernelSpec(jupyterPath, this.opts.deno);
       if (this.opts.evcxr) writeEvcxrKernelSpec(jupyterPath, this.opts.evcxr);
-      // rustup installs evcxr_jupyter next to cargo and rustc, which evcxr runs for every cell.
-      const pathDirs = this.opts.evcxr && path.isAbsolute(this.opts.evcxr) ? [path.dirname(this.opts.evcxr)] : [];
+      if (this.opts.gonb) writeGonbKernelSpec(jupyterPath, this.opts.gonb);
+      // rustup installs evcxr_jupyter next to cargo and rustc, which evcxr runs for every cell. GoNB runs go,
+      // goimports and gopls: go install puts the last two next to GoNB, and go lives in its own folder.
+      const pathDirs = [this.opts.evcxr, this.opts.gonb].filter((p): p is string => !!p && path.isAbsolute(p)).map((p) => path.dirname(p));
+      const goBin = this.opts.gonb ? findGoBin() : undefined;
+      if (goBin) pathDirs.push(goBin);
       this.jupyter = new JupyterServer({ python: this.opts.python, rootDir: this.opts.stateDir, jupyterPath, env: this.opts.env, pathDirs, log: this.log });
     }
     return this.jupyter;
@@ -179,8 +201,8 @@ export class NotebookSession implements HubNamespace {
   private states: Record<KernelLang, KernelState> = kernelsOff();
   /** The kernels' working directory inside the Jupyter root (see linkNotebookDir); set on first kernel start. */
   private kernelPath: string | undefined;
-  /** The Rust kernel's: a link to the notebook's folder itself. */
-  private rustPath: string | undefined;
+  /** The Rust and Go kernels': links to the notebook's folder itself. */
+  private ownPaths: Partial<Record<"rust" | "go", string>> = {};
 
   constructor(
     private runtime: Runtime,
@@ -217,15 +239,22 @@ export class NotebookSession implements HubNamespace {
   private async startKernel(lang: KernelLang): Promise<Kernel> {
     if (lang === "typescript" && !this.runtime.opts.deno) throw new RuntimeUnavailableError("typescript");
     if (lang === "rust" && !this.runtime.opts.evcxr) throw new RuntimeUnavailableError("rust");
+    if (lang === "go" && !this.runtime.opts.gonb) throw new RuntimeUnavailableError("go");
+    // GoNB itself starts without Go, then fails on its first `go mod init`: say so up front.
+    if (lang === "go" && !findGoBin()) throw new RuntimeUnavailableError("go", `GoNB is installed, but Go isn't. Install Go ${GO_MIN_VERSION} or later from https://go.dev/dl.`);
     const server = this.runtime.server();
     // Linked once per session, before the first await, so the kernels share it.
     let kernelPath: string;
-    if (lang === "rust") kernelPath = this.rustPath ??= linkNotebookDir(this.runtime.opts.stateDir, `${this.id}-rust`, this.cwd, this.runtime.log, this.cwd);
+    if (lang === "rust" || lang === "go") kernelPath = this.ownPaths[lang] ??= linkNotebookDir(this.runtime.opts.stateDir, `${this.id}-${lang}`, this.cwd, this.runtime.log, this.cwd);
     else kernelPath = this.kernelPath ??= linkNotebookDir(this.runtime.opts.stateDir, this.id, this.cwd, this.runtime.log);
     this.setState(lang, "starting");
     const opts: PreludeOptions = { hubUrl: await this.runtime.hub.urlFor(this.id), token: this.runtime.hub.token, dataDir: this.dataDir, cwd: this.cwd };
-    const [spec, prelude] =
-      lang === "python" ? ["python3", pythonPrelude(opts)] : lang === "typescript" ? [DENO_KERNEL, denoPrelude(opts)] : [RUST_KERNEL, rustPrelude(opts)];
+    const [spec, prelude] = {
+      python: () => ["python3", pythonPrelude(opts)],
+      typescript: () => [DENO_KERNEL, denoPrelude(opts)],
+      rust: () => [RUST_KERNEL, rustPrelude(opts)],
+      go: () => [GO_KERNEL, goPrelude(opts)],
+    }[lang]();
     const kernel = await server.startKernel(lang, spec, prelude, kernelPath);
     kernel.onState = (state) => this.setState(lang, state);
     this.setState(lang, kernel.state);
@@ -287,8 +316,9 @@ export class NotebookSession implements HubNamespace {
     this.kernels.clear();
     await Promise.all(kernels.map((k) => k.then((x) => x.shutdown()).catch(() => {})));
     if (this.kernelPath) removeLink(path.join(this.runtime.opts.stateDir, "nb", this.id));
-    if (this.rustPath) removeLink(path.join(this.runtime.opts.stateDir, "nb", `${this.id}-rust`));
-    this.kernelPath = this.rustPath = undefined;
+    for (const lang of Object.keys(this.ownPaths)) removeLink(path.join(this.runtime.opts.stateDir, "nb", `${this.id}-${lang}`));
+    this.kernelPath = undefined;
+    this.ownPaths = {};
     this.runtime.store.clear(this.id);
     this.onKernelState.clear();
     this.onShared.clear();

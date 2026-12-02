@@ -29,3 +29,11 @@ test("Rust code blocks are highlighted and can be inserted as Rust cells", () =>
     assert.match(html, /hljs-keyword">fn</);
   }
 });
+
+test("Go code blocks are highlighted and can be inserted as Go cells", () => {
+  for (const tag of ["go", "golang"]) {
+    const html = createMarkdown(true).render(`\`\`\`${tag}\nfunc main() { var x int = 1 }\n\`\`\``);
+    assert.match(html, /data-action="insert" data-lang="go"/);
+    assert.match(html, /hljs-keyword">func</);
+  }
+});

@@ -1,6 +1,6 @@
 // .ipynb (nbformat 4) codec. Polyglot-specific data lives in
 // metadata.polyglot so files still open in Jupyter and on GitHub:
-//   - code cells: metadata.polyglot.lang = "python" | "typescript" | "sql" | "rust"
+//   - code cells: metadata.polyglot.lang = "python" | "typescript" | "sql" | "rust" | "go"
 //   - prompt cells: markdown cells (readable anywhere) with the question,
 //     answer, mode and usage in metadata.polyglot (type: "prompt")
 // Browser-safe.
@@ -46,9 +46,9 @@ function outputToIpynb(o: Output): any {
 
 /** Parse an .ipynb document (already JSON-parsed). */
 export function fromIpynb(name: string, nb: any): Notebook {
-  // A plain Jupyter notebook's cells take its kernel's language (Deno's spec is "deno", evcxr's is "rust").
+  // A plain Jupyter notebook's cells take its kernel's language (Deno's spec is "deno", evcxr's "rust", GoNB's "gonb").
   const spec = nb?.metadata?.kernelspec?.name;
-  const defaultLang: Lang = spec === "deno" ? "typescript" : spec === "rust" ? "rust" : "python";
+  const defaultLang: Lang = spec === "deno" ? "typescript" : spec === "rust" ? "rust" : spec === "gonb" ? "go" : "python";
   const cells: Cell[] = (nb.cells ?? []).map((c: any): Cell => withoutUndefined(parseCell(c, defaultLang)));
   const { polyglot: _ours, ...meta } = nb?.metadata ?? {};
   return { name, cells, ...(Object.keys(meta).length ? { meta } : {}) };

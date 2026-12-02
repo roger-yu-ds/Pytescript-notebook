@@ -23,6 +23,10 @@ const API = `http://127.0.0.1:${PORTS.api}`;
 const UI = `http://127.0.0.1:${PORTS.ui}`;
 /** The Rust kernel, when installed (the server's EVCXR_BIN; it defaults to ~/.cargo/bin/evcxr_jupyter). */
 const EVCXR = [process.env.EVCXR_BIN, process.env.POLYGLOT_EVCXR, path.join(homedir(), ".cargo", "bin", process.platform === "win32" ? "evcxr_jupyter.exe" : "evcxr_jupyter")].find((p) => p && existsSync(p));
+/** The Go kernel, when GoNB and Go are installed (the server's GONB_BIN; it defaults to go install's bin dir). */
+const GONB = [process.env.GONB_BIN, process.env.POLYGLOT_GONB, path.join(process.env.GOBIN || path.join(homedir(), "go", "bin"), process.platform === "win32" ? "gonb.exe" : "gonb")].find((p) => p && existsSync(p));
+const GO_PATH = [process.env.PATH, process.platform === "win32" ? "C:\\Program Files\\Go\\bin" : "/usr/local/go/bin"].join(path.delimiter);
+const HAS_GO = !!GONB && spawnSync("go", ["env", "GOVERSION"], { env: { ...process.env, PATH: GO_PATH } }).status === 0;
 
 const results = [];
 function check(name, ok, detail = "") {
@@ -767,6 +771,111 @@ async function rustCells() {
   }
 }
 
+// Go cells on GoNB: declarations across cells (values don't carry over), compile errors and panics as errors,
+// share/get with Python, and in the UI the "+ Go" button, Go highlighting in Monaco, the G key and the Go kernel
+// in the status bar.
+async function goCells() {
+  if (!HAS_GO) {
+    console.log("- go: skipped (GoNB or Go isn't installed: Go from go.dev/dl, then go install github.com/janpfeifer/gonb@v0.11.5 and golang.org/x/tools/cmd/goimports@v0.40.0, or set GONB_BIN)");
+    return;
+  }
+  const ws = new WebSocket(`ws://127.0.0.1:${PORTS.api}/ws`);
+  await new Promise((r, j) => (ws.on("open", r), ws.on("error", j)));
+  const pending = new Map();
+  ws.on("message", (d) => {
+    const m = JSON.parse(d.toString());
+    const p = pending.get(m.cellId);
+    if (!p) return;
+    if (m.t === "output") p.outputs.push(m.output);
+    if (m.t === "runDone") {
+      pending.delete(m.cellId);
+      p.resolve({ ok: m.ok, outputs: p.outputs, text: p.outputs.map((o) => o.text ?? `${o.ename ?? ""}: ${o.evalue ?? ""}` + (o.data?.["text/plain"] ?? "")).join("") });
+    }
+  });
+  let n = 0;
+  const run = (lang, code) =>
+    new Promise((resolve, reject) => {
+      const cellId = `go${++n}`;
+      pending.set(cellId, { outputs: [], resolve });
+      ws.send(JSON.stringify({ t: "run", notebook: "go-smoke.ipynb", cellId, lang, code }));
+      setTimeout(() => reject(new Error(`timeout running ${lang}: ${code}`)), 180000);
+    });
+  let r = await run("go", "var xs = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}\n\nfunc total(v []int) int {\n\ts := 0\n\tfor _, x := range v {\n\t\ts += x\n\t}\n\treturn s\n}");
+  check("go: a cell of declarations compiles", r.ok, r.text);
+  r = await run("go", '%%\nfmt.Println("total", total(xs))');
+  check("go: declarations persist across cells", r.ok && r.text.includes("total 55"), r.text);
+  r = await run("go", '%%\nvar n int = "x"\n_ = n');
+  check("go: a compile error is the cell's error, with the cell's line", !r.ok && r.outputs.some((o) => o.kind === "error" && o.ename === "compile error" && /line 2: cannot use "x"/.test(o.evalue)), r.text);
+  r = await run("go", '%%\npanic("no way")');
+  check("go: a panic fails the cell", !r.ok && r.outputs.some((o) => o.kind === "error" && o.ename === "panic" && o.evalue === "no way"), r.text);
+  r = await run("go", '%%\nshare("xs", xs)');
+  r = await run("python", "print(sum(get('xs')))");
+  check("go: share() reaches Python", r.ok && r.text.includes("55"), r.text);
+  r = await run("python", "share('who', [{'name': 'Ada'}, {'name': 'Lin'}])");
+  r = await run("go", 'type Who struct {\n\tName string `json:"name"`\n}\n\n%%\nfmt.Println(get[[]Who]("who"))');
+  check("go: get() decodes a Python table into Go structs", r.ok && r.text.includes("[{Ada} {Lin}]"), r.text);
+  ws.close();
+
+  await fetch(`${API}/api/notebooks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "gopher" }) });
+  const browser = await launch();
+  const page = await browser.newPage({ viewport: { width: 1300, height: 950 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  try {
+    await page.goto(UI);
+    await page.getByRole("button", { name: "gopher", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector("h1")?.textContent === "gopher");
+    await page.waitForFunction(() => globalThis.monaco && monaco.editor.getModels().length >= 1);
+    const cell = (k) => page.locator(".cell").nth(k);
+    const kernelItem = page.locator(".statusbar .kernel.k-go");
+    check("ui: no Go kernel in the status bar without Go cells", (await kernelItem.count()) === 0);
+    await page.locator(".add-row button", { hasText: /^\+ Go$/ }).click();
+    await page.waitForTimeout(300);
+    const k = (await page.locator(".cell").count()) - 1;
+    const id = await page.evaluate((k) => document.querySelectorAll(".cell")[k].dataset.cellId, k);
+    const lang = await page.evaluate((id) => monaco.editor.getModels().find((m) => m.uri.path === `/cells/${id}.go`)?.getLanguageId(), id);
+    check("ui: '+ Go' adds a Go cell, a Monaco model with language go", lang === "go" && (await cell(k).locator("select").inputValue()) === "go", String(lang));
+    // Monaco loads a language's tokenizer when its first model appears, asynchronously: give it a moment.
+    await page.waitForFunction(() => monaco.editor.tokenize("func main() {}", "go")[0].some((t) => t.type.startsWith("keyword")), null, { timeout: 10000 }).catch(() => {});
+    const kinds = await page.evaluate(() => monaco.editor.tokenize("func main() { var x = 1 }", "go")[0].map((t) => t.type));
+    check("ui: Monaco highlights Go (keywords are tokens of their own)", kinds.some((t) => t.startsWith("keyword")), kinds.join(","));
+    const tabs = await page.evaluate((id) => monaco.editor.getModels().find((m) => m.uri.path === `/cells/${id}.go`)?.getOptions().insertSpaces, id);
+    check("ui: Go cells indent with tabs, as gofmt does", tabs === false, String(tabs));
+    await page.evaluate(([id, text]) => monaco.editor.getModels().find((m) => m.uri.path === `/cells/${id}.go`).setValue(text), [id, '%%\ngreeting := "hello from go"\nfmt.Println(greeting)']);
+    await cell(k).locator(".monaco-editor .view-lines").click();
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await cell(k).locator(".outputs").filter({ hasText: "hello from go" }).waitFor({ timeout: 180000 });
+    check("ui: a Go cell runs from the UI", true);
+    check("ui: the Go kernel shows in the status bar", (await kernelItem.count()) === 1 && /Go/.test(await kernelItem.innerText()) && /GoNB/.test((await kernelItem.getAttribute("title")) ?? ""));
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("b");
+    await page.waitForTimeout(200);
+    await page.keyboard.press("y");
+    await page.waitForTimeout(200);
+    await page.keyboard.press("g");
+    await page.waitForTimeout(300);
+    check("keys: G → go", (await cell(k + 1).locator("select").inputValue()) === "go", await cell(k + 1).locator("select").inputValue());
+    await page.waitForTimeout(1200);
+    const saved = JSON.parse(readFileSync(path.join(NB_DIR, "gopher.ipynb"), "utf8"));
+    check("persist: Go cells are saved with metadata.polyglot.lang = go", saved.cells.filter((c) => c.metadata?.polyglot?.lang === "go").length === 2, JSON.stringify(saved.cells.map((c) => c.metadata)));
+
+    // Run all goes in order across kernels: the Python cell waits for the Go cell (whose kernel starts slower).
+    const cellJson = (id, lang, source) => ({ id, cell_type: "code", metadata: { polyglot: { lang } }, source, outputs: [], execution_count: null });
+    const runAllNb = { nbformat: 4, nbformat_minor: 5, metadata: { polyglot: { version: 1 } }, cells: [cellJson("ra1", "go", '%%\nshare("from_go", 6*7)'), cellJson("ra2", "python", 'print("python got", get("from_go"))')] };
+    writeFileSync(path.join(NB_DIR, "go-runall.ipynb"), JSON.stringify(runAllNb));
+    await page.goto(UI);
+    await page.getByRole("button", { name: "go-runall", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector("h1")?.textContent === "go-runall");
+    await page.getByRole("button", { name: /Run all/ }).click();
+    const got = page.locator(".cell").nth(1).locator(".outputs");
+    await got.filter({ hasText: /python got|Error/ }).waitFor({ timeout: 180000 });
+    check("ui: Run all runs cells in order across kernels (Python gets what Go shared)", /python got 42/.test(await got.innerText()), await got.innerText());
+    check("go: no page errors", errors.length === 0, errors.join("\n"));
+  } finally {
+    await browser.close();
+  }
+}
+
 /** ONLY=kernel,ui,… runs a subset of the sections (for iterating on one). */
 const only = process.env.ONLY ? new Set(process.env.ONLY.split(",")) : null;
 const section = (name, fn) => (only && !only.has(name) ? Promise.resolve() : fn().catch((e) => check(name, false, e.stack ?? e)));
@@ -785,6 +894,7 @@ try {
       SETTINGS_FILE: path.join(TMP, "settings.json"),
       SUMMARY_CACHE: path.join(TMP, "summaries.json"),
       ...(EVCXR ? { EVCXR_BIN: EVCXR } : {}),
+      ...(GONB ? { GONB_BIN: GONB } : {}),
     },
   });
   start(process.execPath, [path.join(ROOT, "node_modules", "vite", "bin", "vite.js"), "--port", String(PORTS.ui), "--strictPort"], { cwd: path.join(ROOT, "packages", "web"), env: { ...process.env, PORT: String(PORTS.api) } });
@@ -801,6 +911,7 @@ try {
   await section("settings", settingsUi);
   await section("types", importTypes);
   await section("rust", rustCells);
+  await section("go", goCells);
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} passed${failed ? "" : " ✅"}`);
   exitCode = failed ? 1 : 0;

@@ -63,7 +63,7 @@ loader.config({ monaco });
 export { monaco };
 
 export function cellUri(id: string, lang: string) {
-  const ext = { typescript: "ts", python: "py", sql: "sql", rust: "rs" }[lang] ?? "md";
+  const ext = { typescript: "ts", python: "py", sql: "sql", rust: "rs", go: "go" }[lang] ?? "md";
   return monaco.Uri.parse(`file:///cells/${id}.${ext}`);
 }
 

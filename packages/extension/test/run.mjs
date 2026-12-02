@@ -5,11 +5,12 @@
 //
 // Needs a display (WSLg, a desktop, or xvfb-run on CI). Runtime paths come from
 // POLYGLOT_PYTHON / POLYGLOT_DENO, defaulting to the repo's .venv and ~/.deno; the Rust
-// tests run when evcxr_jupyter is at POLYGLOT_EVCXR or ~/.cargo/bin (else they skip).
+// tests run when evcxr_jupyter is at POLYGLOT_EVCXR or ~/.cargo/bin, and the Go tests when
+// GoNB is at POLYGLOT_GONB or ~/go/bin and Go runs (else they skip).
 // With --vsix, the tests run against the packaged extension (what users install).
 import { downloadAndUnzipVSCode, runTests } from "@vscode/test-electron";
 import * as esbuild from "esbuild";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,6 +24,9 @@ const win = process.platform === "win32";
 const python = process.env.POLYGLOT_PYTHON ?? path.join(repo, ".venv", win ? "Scripts/python.exe" : "bin/python");
 const deno = process.env.POLYGLOT_DENO ?? path.join(os.homedir(), ".deno", "bin", win ? "deno.exe" : "deno");
 const evcxr = [process.env.POLYGLOT_EVCXR, path.join(os.homedir(), ".cargo", "bin", win ? "evcxr_jupyter.exe" : "evcxr_jupyter")].find((p) => p && existsSync(p));
+const gonbPath = [process.env.POLYGLOT_GONB, path.join(process.env.GOBIN || path.join(os.homedir(), "go", "bin"), win ? "gonb.exe" : "gonb")].find((p) => p && existsSync(p));
+const goPath = [process.env.PATH, win ? "C:\\Program Files\\Go\\bin" : "/usr/local/go/bin"].join(path.delimiter);
+const gonb = gonbPath && spawnSync("go", ["env", "GOVERSION"], { env: { ...process.env, PATH: goPath } }).status === 0 ? gonbPath : undefined;
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "polyglot-ext-test-"));
 let extensionDevelopmentPath = ext;
@@ -48,7 +52,7 @@ await esbuild.build({
 
 const workspace = path.join(tmp, "workspace");
 mkdirSync(path.join(workspace, ".vscode"), { recursive: true });
-writeFileSync(path.join(workspace, ".vscode", "settings.json"), JSON.stringify({ "polyglotTutor.pythonPath": python, "polyglotTutor.denoPath": deno, ...(evcxr ? { "polyglotTutor.evcxrPath": evcxr } : {}), ...(process.env.TSSERVER_LOG ? { "typescript.tsserver.log": "verbose" } : {}) }, null, 2));
+writeFileSync(path.join(workspace, ".vscode", "settings.json"), JSON.stringify({ "polyglotTutor.pythonPath": python, "polyglotTutor.denoPath": deno, ...(evcxr ? { "polyglotTutor.evcxrPath": evcxr } : {}), ...(gonb ? { "polyglotTutor.gonbPath": gonb } : {}), ...(process.env.TSSERVER_LOG ? { "typescript.tsserver.log": "verbose" } : {}) }, null, 2));
 
 const mockLog = path.join(tmp, "mock.log");
 const mockPort = 18797;
@@ -67,6 +71,7 @@ try {
       ANTHROPIC_API_KEY: "test-key",
       MOCK_LOG: mockLog,
       ...(evcxr ? { POLYGLOT_TEST_EVCXR: evcxr } : {}),
+      ...(gonb ? { POLYGLOT_TEST_GONB: gonb } : {}),
     },
   });
   code = 0;

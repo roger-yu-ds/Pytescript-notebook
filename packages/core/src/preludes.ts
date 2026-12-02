@@ -2,7 +2,7 @@
 // It defines share()/get() talking to the backend hub, and — in Python — the
 // DuckDB connection that SQL cells run on.
 
-const lit = (s: string) => JSON.stringify(s); // safe string literal for Python and TS
+const lit = (s: string) => JSON.stringify(s); // safe string literal for Python, TS and Go
 
 export interface PreludeOptions {
   hubUrl: string; // this notebook's namespace on the share/get hub
@@ -363,6 +363,95 @@ fn __pn_get(name: &str) -> Result<String, String> {
         (404, _) => Err(format!("Nothing has been shared as \\"{name}\\" yet.")),
         (_, text) => Err(format!("get failed: {text}")),
     }
+}
+`;
+}
+
+/** A path for a GoNB special command such as `%cd` (double quotes; backslash escapes quotes and backslashes). */
+export const gonbArg = (s: string) => `"${s.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
+
+/**
+ * The Go (GoNB) prelude: `%cd` to the notebook's folder, then share() and
+ * get() over the hub with the standard library only (encoding/json and
+ * net/http). GoNB keeps declarations from cell to cell and compiles them
+ * into every cell's program, so these functions are there in every cell.
+ * The imports are aliased (_pn…) so they can't clash with a learner's names.
+ *
+ * share() sends any value encoding/json can encode; a slice of structs or
+ * maps arrives as a table for Python and SQL. get[T]() decodes the JSON into
+ * T (tables are arrays of row objects). Both panic on failure, so the cell's
+ * program exits with the message and the cell fails, as their Python and
+ * TypeScript twins raise.
+ */
+export function goPrelude({ hubUrl, token, cwd }: PreludeOptions): string {
+  return `%cd ${gonbArg(cwd)}
+import (
+	_pnbytes "bytes"
+	_pnjson "encoding/json"
+	_pnfmt "fmt"
+	_pnio "io"
+	_pnhttp "net/http"
+	_pnurl "net/url"
+)
+
+const _pnHub = ${lit(hubUrl)}
+const _pnToken = ${lit(token)}
+
+func _pnRequest(method, name, query string, body []byte) (int, []byte) {
+	req, err := _pnhttp.NewRequest(method, _pnHub+"/"+_pnurl.PathEscape(name)+query, _pnbytes.NewReader(body))
+	if err != nil {
+		panic(err.Error())
+	}
+	req.Header.Set("x-polyglot-token", _pnToken)
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set("x-polyglot-kind", "table")
+	res, err := _pnhttp.DefaultClient.Do(req)
+	if err != nil {
+		panic("could not reach Polyglot Tutor's share/get hub: " + err.Error())
+	}
+	defer res.Body.Close()
+	text, err := _pnio.ReadAll(res.Body)
+	if err != nil {
+		panic("could not read the share/get hub's answer: " + err.Error())
+	}
+	return res.StatusCode, text
+}
+
+// share sends a value to the other languages as JSON (encoding/json's rules: exported struct fields, json tags).
+// A slice of structs or maps becomes a table, which Python gets as a DataFrame and SQL can query.
+// It panics if the value can't be encoded or the hub refuses it.
+func share(name string, value any) {
+	body, err := _pnjson.Marshal(value)
+	if err != nil {
+		panic(_pnfmt.Sprintf("share(%q): %v", name, err))
+	}
+	status, text := _pnRequest("PUT", name, "?from=go", body)
+	if status != 200 {
+		panic("share failed: " + string(text))
+	}
+	var item struct {
+		Summary string \`json:"summary"\`
+	}
+	_ = _pnjson.Unmarshal(text, &item)
+	_pnfmt.Printf("⇄ shared %q: %s\\n", name, item.Summary)
+}
+
+// get returns a value shared from any language, decoded from JSON into T:
+// rows := get[[]Sale]("sales") (tables are slices of row objects), or get[any]("x").
+// It panics if nothing has been shared under that name or the JSON doesn't fit T.
+func get[T any](name string) T {
+	status, text := _pnRequest("GET", name, "?format=json", nil)
+	if status == 404 {
+		panic(_pnfmt.Sprintf("Nothing has been shared as %q yet.", name))
+	}
+	if status != 200 {
+		panic("get failed: " + string(text))
+	}
+	var value T
+	if err := _pnjson.Unmarshal(text, &value); err != nil {
+		panic(_pnfmt.Sprintf("get(%q): %v", name, err))
+	}
+	return value
 }
 `;
 }

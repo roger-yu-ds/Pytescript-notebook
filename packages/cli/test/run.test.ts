@@ -1,5 +1,6 @@
 // `polyglot-tutor run` on real kernels (the repo's .venv and Deno, or POLYGLOT_PYTHON / POLYGLOT_DENO; Rust
-// tests need evcxr_jupyter: POLYGLOT_EVCXR, EVCXR_BIN, ~/.cargo/bin or PATH).
+// tests need evcxr_jupyter: POLYGLOT_EVCXR, EVCXR_BIN, ~/.cargo/bin or PATH; Go tests need GoNB with Go and
+// goimports: POLYGLOT_GONB, GONB_BIN, ~/go/bin or PATH).
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -8,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { checkDeno, defaultDeno, toIpynb, venvPython, type Cell } from "@polyglot-tutor/core";
-import { findEvcxr, main } from "../src/main.ts";
+import { findEvcxr, findGonb, main } from "../src/main.ts";
 import type { RunReport } from "../src/run.ts";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -18,11 +19,13 @@ const deno = process.env.POLYGLOT_DENO ?? process.env.DENO_BIN ?? defaultDeno();
 const runtimes = existsSync(python) && (await checkDeno(deno)) ? false : `needs ${python} and a working ${deno}`;
 const evcxr = await findEvcxr(undefined);
 const rust = runtimes || (evcxr ? false : "needs evcxr_jupyter (cargo install evcxr_jupyter --locked --version 0.22.0, or set POLYGLOT_EVCXR)");
+const gonb = await findGonb(undefined);
+const go = runtimes || (gonb ? false : "needs GoNB with Go and goimports (go install github.com/janpfeifer/gonb@v0.11.5 and golang.org/x/tools/cmd/goimports@v0.40.0, or set POLYGLOT_GONB)");
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "polyglot-cli-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
-type Spec = { lang: "python" | "typescript" | "sql" | "rust"; source: string } | { prompt: string } | { md: string };
+type Spec = { lang: "python" | "typescript" | "sql" | "rust" | "go"; source: string } | { prompt: string } | { md: string };
 
 /** Write a notebook in the web app's format; returns its path. */
 function notebook(name: string, cells: Spec[], dir = tmp): string {
@@ -44,7 +47,7 @@ function notebook(name: string, cells: Spec[], dir = tmp): string {
 async function cli(...args: string[]) {
   let stdout = "";
   let stderr = "";
-  const code = await main([...args, "--python", python, "--deno", deno, ...(evcxr ? ["--evcxr", evcxr] : [])], { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) }, tmp);
+  const code = await main([...args, "--python", python, "--deno", deno, ...(evcxr ? ["--evcxr", evcxr] : []), ...(gonb ? ["--gonb", gonb] : [])], { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) }, tmp);
   return { code, stdout, stderr, all: stdout + stderr };
 }
 
@@ -282,4 +285,69 @@ test("Rust cells: compile errors and panics fail the run, --mode/--env reach the
   });
   assert.ok(cells[2].outputs.some((o) => o.kind === "stream" && o.text.includes("learner still here")), "variables from cell 1 survive the compile error");
   assert.ok(cells[4].outputs.some((o) => o.kind === "stream" && o.text === "after the timeout\n"), "the kernel runs the next cell after the interrupt");
+});
+
+test("the Python + Go example runs: values pass both ways, declarations carry over and values don't, a Go table reaches SQL", { skip: go }, async () => {
+  const r = await cli("run", path.join(repo, "examples", "python-and-go.ipynb"));
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.stdout, /\[5\] go\n\s+5133 primes below 50000 in Go/);
+  assert.match(r.stdout, /⇄ shared "go_result": object \{"count":5133,/);
+  assert.match(r.stdout, /runs is 1 and countPrimes\(10\) is 4/);
+  assert.match(r.stdout, /runs is 0 again: this cell is a new program/);
+  assert.match(r.stdout, /⇄ shared "primes_by_limit": table 4×2 \(below, primes\)/);
+  assert.match(r.stdout, /10000\s+1229\s+12\.3/, "SQL queries the table Go shared");
+  assert.match(r.stdout, /Python and Go agree: 5133 primes/);
+  assert.match(r.stdout, /skipped 1 prompt cell/);
+  assert.match(r.stdout, /✓ \S*python-and-go\.ipynb: 7 cells ran$/m);
+});
+
+test("Go cells: compile errors and panics fail the run, --mode/--env reach the kernel, --timeout interrupts, --json reports GoNB", { skip: go }, async () => {
+  const nb = notebook("gopher.ipynb", [
+    { lang: "go", source: 'var mode = os.Getenv("POLYGLOT_TUTOR_MODE")\n\n%%\nfmt.Println("go", mode, os.Getenv("COURSE"))' },
+    { lang: "go", source: '%%\nvar n int = "seven"\n_ = n' },
+    { lang: "go", source: '%%\nfmt.Println(mode, "still here")\nvar v []int\nfmt.Println(v[3])' },
+    { lang: "go", source: "%%\ntime.Sleep(60 * time.Second)" },
+    { lang: "go", source: '%%\nfmt.Println("after the timeout")' },
+  ]);
+  let r = await cli("run", nb, "--mode", "solutions", "--env", "COURSE=aef");
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /go solutions aef/);
+  assert.match(r.stdout, /line 2: cannot use "seven" \(untyped string constant\) as int value/);
+  assert.match(r.stdout, /stopped at cell 2/);
+  assert.doesNotMatch(r.stdout, /still here/);
+
+  r = await cli("run", nb, "--keep-going", "--timeout", "5", "--json");
+  const report = JSON.parse(r.stdout) as RunReport;
+  assert.equal(report.gonb, gonb);
+  assert.equal(report.evcxr, undefined, "evcxr isn't looked for without Rust cells");
+  const cells = report.notebooks[0].cells;
+  assert.deepEqual(cells.map((c) => c.status), ["ok", "error", "error", "timeout", "ok"]);
+  assert.deepEqual(cells[2].outputs.at(-1), {
+    kind: "error",
+    ename: "panic",
+    evalue: "runtime error: index out of range [3] with length 0",
+    traceback: ["panic: runtime error: index out of range [3] with length 0"],
+  });
+  assert.ok(cells[2].outputs.some((o) => o.kind === "stream" && o.text.includes("learner still here")), "declarations from cell 1 survive the compile error");
+  assert.ok(cells[4].outputs.some((o) => o.kind === "stream" && o.text === "after the timeout\n"), "the kernel runs the next cell after the interrupt");
+});
+
+test("a notebook with Go cells but no GoNB fails those cells and says how to install it", { skip: runtimes }, async () => {
+  const nb = notebook("nogo.ipynb", [{ lang: "go", source: '%%\nfmt.Println("hi")' }]);
+  let stdout = "";
+  // Hide every GoNB this machine has: the env variables, go install's bin dir and PATH.
+  const saved = { ...process.env };
+  for (const k of ["POLYGLOT_GONB", "GONB_BIN", "GOPATH"]) delete process.env[k];
+  Object.assign(process.env, { GOBIN: path.join(tmp, "no-gobin"), PATH: path.join(tmp, "no-path") });
+  let code: number;
+  try {
+    code = await main(["run", nb, "--python", python, "--deno", deno, "--gonb", path.join(tmp, "no-gonb")], { stdout: (t) => (stdout += t), stderr: () => {} }, tmp);
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+  assert.equal(code, 1);
+  assert.match(stdout, /Go \(GoNB\) isn't set up/);
+  assert.match(stdout, /go install github\.com\/janpfeifer\/gonb@v0\.11\.5/);
+  assert.match(stdout, /Pass --gonb or set POLYGLOT_GONB/);
 });

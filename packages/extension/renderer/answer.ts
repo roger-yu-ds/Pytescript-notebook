@@ -8,13 +8,14 @@ import hljs from "highlight.js/lib/core";
 import bash from "highlight.js/lib/languages/bash";
 import javascript from "highlight.js/lib/languages/javascript";
 import json from "highlight.js/lib/languages/json";
+import go from "highlight.js/lib/languages/go";
 import python from "highlight.js/lib/languages/python";
 import rust from "highlight.js/lib/languages/rust";
 import sql from "highlight.js/lib/languages/sql";
 import typescript from "highlight.js/lib/languages/typescript";
 import { STYLE } from "./style.ts";
 
-for (const [name, lang] of Object.entries({ bash, javascript, json, python, rust, sql, typescript })) hljs.registerLanguage(name, lang);
+for (const [name, lang] of Object.entries({ bash, go, javascript, json, python, rust, sql, typescript })) hljs.registerLanguage(name, lang);
 
 interface Answer {
   cellId?: string;
@@ -37,6 +38,8 @@ const LANGS: Record<string, { hl: string; cell?: string }> = {
   sql: { hl: "sql", cell: "sql" },
   rs: { hl: "rust", cell: "rust" },
   rust: { hl: "rust", cell: "rust" },
+  go: { hl: "go", cell: "go" },
+  golang: { hl: "go", cell: "go" },
   bash: { hl: "bash" },
   sh: { hl: "bash" },
   shell: { hl: "bash" },

@@ -63,6 +63,7 @@ main { flex: 1; min-width: 0; display: flex; }
 .cell-typescript { --cell-color: var(--lang-typescript, #61afef); }
 .cell-sql { --cell-color: var(--lang-sql, #98c379); }
 .cell-rust { --cell-color: var(--lang-rust, #dea584); }
+.cell-go { --cell-color: var(--lang-go, #00add8); }
 .cell-prompt { --cell-color: var(--lang-prompt, var(--prompt)); }
 .cell-body { border-top: 2px solid var(--cell-color, transparent); }
 .cell-toolbar select { color: var(--cell-color, inherit); }

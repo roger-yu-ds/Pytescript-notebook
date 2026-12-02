@@ -33,3 +33,16 @@ test("countdown formatting", () => {
   assert.equal(formatCountdown(3_599_000), "59:59");
   assert.equal(formatCountdown(-5), "0:00");
 });
+
+test("the tutor sees a Go cell as lang=\"go\", with its source and its error", async () => {
+  const { renderCell } = await import("../src/render.ts");
+  const cells: Cell[] = [
+    { id: "g", type: "code", lang: "go", source: '%%\nfmt.Println("hi")', outputs: [{ kind: "error", ename: "compile error", evalue: "cell [2], line 2: undefined: x", traceback: ["cell [2], line 2: undefined: x"] }], executionCount: 2 },
+  ];
+  const [ctx] = toContextCells(cells);
+  assert.equal(ctx.lang, "go");
+  const text = renderCell(ctx);
+  assert.match(text, /lang="go"/);
+  assert.match(text, /fmt\.Println\("hi"\)/);
+  assert.match(text, /undefined: x/);
+});

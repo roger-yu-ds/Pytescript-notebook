@@ -87,6 +87,7 @@ export function StatusBar(p: Props) {
       <Kernel label="Python" lang="python" state={p.kernels.python} onInterrupt={p.onInterrupt} onRestart={p.onRestart} />
       <Kernel label="TypeScript" lang="typescript" state={p.kernels.typescript} onInterrupt={p.onInterrupt} onRestart={p.onRestart} />
       {showsKernel("rust", p.kernels.rust, p.cells) && <Kernel label="Rust" lang="rust" state={p.kernels.rust} onInterrupt={p.onInterrupt} onRestart={p.onRestart} />}
+      {showsKernel("go", p.kernels.go, p.cells) && <Kernel label="Go" lang="go" state={p.kernels.go} onInterrupt={p.onInterrupt} onRestart={p.onRestart} />}
       {p.shared.length > 0 && (
         <span
           className="shared"

@@ -1,7 +1,7 @@
 // Colours for cell types in the web app: a stripe per language and a tint for Tutor Prompt cells.
 // Stored in Settings.cellColors (partial: missing or invalid values fall back to the defaults).
 
-export type CellColorKind = "markdown" | "python" | "typescript" | "sql" | "rust" | "prompt";
+export type CellColorKind = "markdown" | "python" | "typescript" | "sql" | "rust" | "go" | "prompt";
 
 export interface CellColors {
   /** Show the colours at all. */
@@ -11,12 +11,13 @@ export interface CellColors {
   typescript: string;
   sql: string;
   rust: string;
+  go: string;
   prompt: string;
   /** Background of Tutor Prompt cells. */
   promptBackground: string;
 }
 
-export const CELL_COLOR_KINDS: readonly CellColorKind[] = ["markdown", "python", "typescript", "sql", "rust", "prompt"];
+export const CELL_COLOR_KINDS: readonly CellColorKind[] = ["markdown", "python", "typescript", "sql", "rust", "go", "prompt"];
 
 export const DEFAULT_CELL_COLORS: CellColors = {
   enabled: true,
@@ -25,6 +26,7 @@ export const DEFAULT_CELL_COLORS: CellColors = {
   typescript: "#61afef",
   sql: "#98c379",
   rust: "#dea584",
+  go: "#00add8",
   prompt: "#b48cff",
   promptBackground: "#1f1b29",
 };

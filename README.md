@@ -1,6 +1,6 @@
 # Polyglot Tutor
 
-Notebooks for learning to code: Markdown, Python, TypeScript, SQL and Rust cells, plus
+Notebooks for learning to code: Markdown, Python, TypeScript, SQL, Rust and Go cells, plus
 **Tutor Prompt** cells where an AI tutor (Claude) sees every cell above the
 question. You write code, run it, and ask about what you see. By default the
 tutor teaches Socratically: hints first, the full answer when you ask.
@@ -50,7 +50,7 @@ are saved in `~/notebooks` (override with `NOTEBOOK_DIR` in `.env`).
 | `Alt+Enter` | run and insert a cell below |
 | `A` / `B` | insert cell above / below |
 | `D D` / `Z` | delete cell / undo delete |
-| `M` / `Y` / `T` / `R` / `P` | to Markdown / Python / TypeScript / Rust / ✨ Prompt (the same keys work in VS Code, in command mode; `M` is VS Code's own) |
+| `M` / `Y` / `T` / `R` / `G` / `P` | to Markdown / Python / TypeScript / Rust / Go / ✨ Prompt (the same keys work in VS Code, in command mode; `M` is VS Code's own) |
 | `↑ ↓` or `K J` | move selection |
 | `I I` / `0 0` | interrupt / restart the cell's kernel |
 | `Ctrl+S` | save now (it also autosaves) |
@@ -59,7 +59,7 @@ are saved in `~/notebooks` (override with `NOTEBOOK_DIR` in `.env`).
 - **Run all** runs the code cells in order and skips prompt cells, so it never bills your API key for questions you didn't just ask (the same in VS Code and the CLI). Run prompt cells one at a time.
 - 🙈 hides a cell from the tutor; 📌 sends it untruncated. 🤔 **Ask about this error** inserts a prompt cell below a failed cell.
 - Status bar: kernel states, the **context ring** (how full the tutor's context is, as % of your token budget), and a quiet prompt-cache countdown with ↻ keep warm.
-- **Cell colours**: each cell has a stripe in its language's colour (Python, TypeScript, SQL, Rust, Markdown, ✨ Prompt) and prompt cells have a tinted background. Change the colours, or turn them off, in ⚙ Settings → Cell colours. (In VS Code, prompt cells are tinted; see the extension's README.)
+- **Cell colours**: each cell has a stripe in its language's colour (Python, TypeScript, SQL, Rust, Go, Markdown, ✨ Prompt) and prompt cells have a tinted background. Change the colours, or turn them off, in ⚙ Settings → Cell colours. (In VS Code, prompt cells are tinted; see the extension's README.)
 - ⚙ Settings: learner profile, model, reasoning, cache lifetime (1 hour, 5 minutes or off), and how much context the tutor gets, and cell colours.
 
 ### One-time setup (web app and development)
@@ -77,9 +77,14 @@ npm install
 # Rust side (optional): Rust from rustup, then the evcxr kernel (compiles for a few minutes)
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 cargo install evcxr_jupyter --locked --version 0.22.0   # installs to ~/.cargo/bin
+
+# Go side (optional): Go 1.24.4 or later from https://go.dev/dl, then GoNB and the tools it runs
+go install github.com/janpfeifer/gonb@v0.11.5           # installs to $GOBIN (default ~/go/bin)
+go install golang.org/x/tools/cmd/goimports@v0.40.0
+go install golang.org/x/tools/gopls@v0.20.0
 ```
 
-`PYTHON_BIN`, `DENO_BIN` and `EVCXR_BIN` in `.env` point the web app at other runtimes.
+`PYTHON_BIN`, `DENO_BIN`, `EVCXR_BIN` and `GONB_BIN` in `.env` point the web app at other runtimes.
 
 ## Imports in TypeScript cells
 
@@ -131,6 +136,51 @@ let rows = get("sales");                            // JSON text: a table is an 
 - A variable can't hold a borrowed `&str` from a temporary across cells; evcxr
   says so, and wrapping the code in a `{ … }` block fixes it.
 
+## Go cells
+
+Go cells run on [GoNB](https://github.com/janpfeifer/gonb), a Jupyter kernel that
+compiles and runs **each cell as a small Go program**.
+[`examples/python-and-go.ipynb`](examples/python-and-go.ipynb) times a function in
+Python and in Go, and passes a Go table to SQL.
+
+```go
+type Sale struct {
+	Region string  `json:"region"`
+	Amt    float64 `json:"amt"`
+}
+
+func total(sales []Sale) (sum float64) {
+	for _, s := range sales {
+		sum += s.Amt
+	}
+	return
+}
+
+%%
+sales := get[[]Sale]("sales")          // a table decodes into a slice of structs
+fmt.Println(total(sales))
+share("sales_total", total(sales))     // any value encoding/json can encode
+```
+
+- **Declarations carry over** to later cells: functions, types, constants, imports
+  and package-level `var`s. **Values don't**: every cell starts a new program, so
+  a variable a cell changes is back to its initial value in the next cell. Pass
+  results on with `share()`/`get()`.
+- Statements go in `func main() { … }`, or after a line `%%`, which wraps the rest
+  of the cell in `main`. Declarations go above it.
+- Imports are added for you (GoNB runs goimports); a module you import that isn't
+  in Go's module cache is fetched with `go get` (from proxy.golang.org).
+- Lines starting with `%` are GoNB commands: `%help`, `%ls` (what is remembered),
+  `%reset` (forget it all; `share`/`get` come back by themselves). Lines starting
+  with `!` run shell commands.
+- A compile error is the cell's error, with the cell's line numbers. A panic fails
+  the cell with its message. There is no type check before running: the compiler
+  is the check.
+- The kernel takes a couple of seconds to start (it compiles its share/get helpers;
+  the very first time, Go also builds its standard library, about 15 s); later cells
+  compile and run in about half a second.
+- Interrupting a Go cell stops its program; declarations stay.
+
 ## Running notebooks headless
 
 ```bash
@@ -138,7 +188,7 @@ npx polyglot-tutor run notebooks/00-intro.ipynb notebooks/01-types.ipynb
 ```
 
 `polyglot-tutor run` type-checks the TypeScript cells first, then runs the code
-cells in order on real kernels (Rust cells too, when evcxr is installed) and prints their output. Prompt cells are skipped.
+cells in order on real kernels (Rust and Go cells too, when evcxr and GoNB are installed) and prints their output. Prompt cells are skipped.
 The exit code is 0 when every cell passed, 1 when a cell or the type check
 failed, and 2 for bad arguments.
 
@@ -148,6 +198,7 @@ failed, and 2 for bad arguments.
 | `--env KEY=VALUE` | extra environment variables for the kernels (repeatable) |
 | `--python <path>`, `--deno <path>` | the runtimes (defaults: `$POLYGLOT_PYTHON` / `$PYTHON_BIN` / `./.venv`, and `$POLYGLOT_DENO` / `$DENO_BIN` / `~/.deno/bin/deno` / `deno` on PATH) |
 | `--evcxr <path>` | `evcxr_jupyter` for Rust cells (default: `$POLYGLOT_EVCXR` / `$EVCXR_BIN` / `~/.cargo/bin/evcxr_jupyter` / on PATH); only looked for when a notebook has Rust cells |
+| `--gonb <path>` | GoNB for Go cells (default: `$POLYGLOT_GONB` / `$GONB_BIN` / `$GOBIN/gonb` or `~/go/bin/gonb` / on PATH); only looked for when a notebook has Go cells. Go itself is found on PATH, in `$GOROOT/bin` or in its installers' folders |
 | `--timeout <seconds>` | per-cell limit; a cell over it is interrupted (default 600) |
 | `--keep-going` | carry on after a failing cell or type error |
 | `--json` | a machine-readable report: per-cell status, outputs and type errors |
@@ -171,6 +222,11 @@ const sales = await get<{ region: string; amt: number }[]>("sales");
 ```rust
 share("people", r#"[{"name": "Ada", "age": 36}]"#);   // JSON text; arrays of objects → tables
 let sales = get("sales");                             // JSON text (tables are arrays of row objects)
+```
+
+```go
+share("people", []Person{{Name: "Ada", Age: 36}})     // slices of structs (or maps) → tables
+sales := get[[]Sale]("sales")                         // JSON decoded into the type you name
 ```
 
 ```sql
@@ -211,7 +267,7 @@ packages/web         web app UI (React + Monaco, with a custom TypeScript worker
 packages/extension   VS Code extension (notebook serializer, controller, renderer,
                      type checker, tsserver plugin, runtime setup)
 packages/cli         `polyglot-tutor run`: notebooks headless on real kernels
-examples/            welcome tour and the Python + Rust example (generated by scripts/build-*.ts)
+examples/            welcome tour and the Python + Rust and Python + Go examples (generated by scripts/build-*.ts)
 tests/               web app end-to-end tests and the mock Anthropic API
 scripts/             the welcome builder and the coverage runner
 ```
@@ -229,7 +285,9 @@ npm run coverage         # unit + CLI tests under c8; add -- --web for the e2e t
 ```
 
 The Rust-cell tests (core, CLI, web, VS Code) need `evcxr_jupyter`: in `~/.cargo/bin`,
-or at `POLYGLOT_EVCXR` (the web e2e also reads `EVCXR_BIN`). Without it they skip and say why.
+or at `POLYGLOT_EVCXR` (the web e2e also reads `EVCXR_BIN`). The Go-cell tests need GoNB, Go
+and goimports: GoNB in `$GOBIN` or `~/go/bin`, or at `POLYGLOT_GONB` (the web e2e also reads
+`GONB_BIN`). Without them they skip and say why.
 
 Coverage reports every source file and gates per-file thresholds only on files
 that are new or changed (the list is in `scripts/coverage.mjs`; the extension's
